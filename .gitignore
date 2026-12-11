@@ -1,0 +1,5 @@
+build/
+data/*.teeg
+data/raw/
+__pycache__/
+*.o

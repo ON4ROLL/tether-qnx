@@ -1,0 +1,11 @@
+#!/bin/sh
+# Inject a fault into the detector. Run on the QNX target.
+#   faultctl crash|hang|flood|overdrive|stale|rogue
+FILE=${TETHER_FAULT_FILE:-/dev/shmem/tether_fault}
+case "$1" in
+    crash|hang|flood|overdrive|stale|rogue) ;;
+    *) echo "usage: faultctl crash|hang|flood|overdrive|stale|rogue" >&2; exit 2 ;;
+esac
+echo "$1 $(date +%s)$$" > "$FILE"
+chmod 644 "$FILE" 2>/dev/null
+echo "fault '$1' armed; the detector acts on its next EEG block"
