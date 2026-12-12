@@ -28,7 +28,9 @@
 
 /* ---- EEG stream ------------------------------------------------------ */
 #define EEG_FS       256   /* samples per second                */
+#ifndef EEG_NCH
 #define EEG_NCH      4     /* channels kept from the recording  */
+#endif
 #define EEG_BLOCK    32    /* samples per block = 125 ms        */
 #define EEG_BLOCK_MS (1000 * EEG_BLOCK / EEG_FS)
 

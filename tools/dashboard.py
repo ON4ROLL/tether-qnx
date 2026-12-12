@@ -31,6 +31,7 @@ UDP_PORT = int(os.environ.get("TETHER_UDP_PORT", "9000"))
 GUEST_DIR = "/data/tether"
 FAULTS = ("overdrive", "stale", "rogue", "crash", "hang", "flood")
 SPEEDS = (1, 5, 20)
+MODELS = ("chb01", "chb03")     # patients with their own trained weights
 LEAD_S = 60                     # "skip" starts this long before the seizure
 STOP_CMD = "slay -f supervisor detector guardian stim eeg >/dev/null 2>&1; rm -f /dev/shmem/tether_battery; true"
 
@@ -95,6 +96,7 @@ def action(path, body):
                 raise ValueError("unknown recording or speed")
             kind = "rule" if body.get("detector") == "rule" else "ml"
             start = seizure_lead(rec) if body.get("skip") is True else 0
+            model = rec.split("_")[0] if rec.split("_")[0] in MODELS else MODELS[0]
             vm_up()
             guest(STOP_CMD)
             have = guest(f"ls {GUEST_DIR}/data").split()
@@ -105,7 +107,7 @@ def action(path, body):
                 history.clear()
             current.update(running=True, rec=rec, speed=speed, detector=kind)
             publish(json.dumps({"ev": "run", **current}))
-            guest(f"TETHER_DETECTOR={kind} TETHER_TELEM=10.0.2.2:{UDP_PORT} nohup {GUEST_DIR}/run.sh "
+            guest(f"TETHER_DETECTOR={kind} TETHER_MODEL={model} TETHER_TELEM=10.0.2.2:{UDP_PORT} nohup {GUEST_DIR}/run.sh "
                   f"{GUEST_DIR}/data/{rec}.teeg {speed} {start} >{GUEST_DIR}/live.log 2>&1 </dev/null &")
         elif path == "/stop":
             guest(STOP_CMD)

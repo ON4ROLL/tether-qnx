@@ -24,7 +24,7 @@ $(OUT)/%: src/%.c $(COMMON) $(HDRS)
 
 # Only the untrusted detector carries the learned model.
 $(OUT)/detector: COMMON += common/ml.c
-$(OUT)/detector: common/ml.c common/ml_weights.h
+$(OUT)/detector: common/ml.c $(wildcard common/ml_weights_*.h)
 
 test: build/host/test_rules
 	./build/host/test_rules

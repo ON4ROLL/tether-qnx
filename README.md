@@ -155,7 +155,7 @@ latencies from these runs are not reported.
 40 inputs: band power in four bands and line length, per channel, each relative
 to its own slow baseline. It is plain C with no libraries. `tools/train_ml.py`
 trains it with numpy in a few minutes on a laptop processor and writes
-`common/ml_weights.h`. The trainer computes its inputs with the same C file, so
+`common/ml_weights_<patient>.h`. The trainer computes its inputs with the same C file, so
 what is trained is what runs.
 
 The split was fixed before training. For each patient the earlier recordings

@@ -1,11 +1,15 @@
 #include "ml.h"
-#include "ml_weights.h"
+#include "ml_weights_chb01.h"
+#include "ml_weights_chb03.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(ML_WARMUP <= DET_MAX_WARMUP && ML_PERSIST <= DET_MAX_PERSIST,
+_Static_assert(ML_WARMUP <= DET_MAX_WARMUP && ML_PERSIST_chb01 <= DET_MAX_PERSIST &&
+               ML_PERSIST_chb03 <= DET_MAX_PERSIST,
                "the guardian would trust this detector before it is ready");
+
+static const struct ml_model *const MODELS[] = { &ML_MODEL_chb01, &ML_MODEL_chb03 };
 
 #define BASE_TAU_S 120.0
 #define BASE_STEP  0.7        /* limits how fast a seizure can pull the baseline */
@@ -23,7 +27,15 @@ static const double SOS[ML_BANDS][2][5] = {
      { 1, -2, 1, -1.6969755679089358, 0.80973431561413634 }}
 };
 
-void ml_init(struct ml_state *m) { memset(m, 0, sizeof *m); }
+void ml_init(struct ml_state *m) { memset(m, 0, sizeof *m); m->model = MODELS[0]; }
+
+int ml_select(struct ml_state *m, const char *patient)
+{
+    size_t i;
+    for (i = 0; i < sizeof MODELS / sizeof MODELS[0]; i++)
+        if (strcmp(MODELS[i]->name, patient) == 0) { m->model = MODELS[i]; return 1; }
+    return 0;
+}
 
 int ml_features(struct ml_state *m, const struct eeg_block *b)
 {
@@ -82,14 +94,14 @@ int ml_features(struct ml_state *m, const struct eeg_block *b)
     return m->blocks > ML_WARMUP;
 }
 
-static float net(const float *x)
+static float net(const struct ml_model *w, const float *x)
 {
-    float out = ML_B2;
+    float out = w->b2;
     int h, f;
     for (h = 0; h < ML_HIDDEN; h++) {
-        float a = ML_B1[h];
-        for (f = 0; f < ML_FEATS; f++) a += ML_W1[h][f] * (x[f] - ML_MEAN[f]) * ML_ISTD[f];
-        out += ML_W2[h] * tanhf(a);
+        float a = w->b1[h];
+        for (f = 0; f < ML_FEATS; f++) a += w->w1[h][f] * (x[f] - w->mean[f]) * w->istd[f];
+        out += w->w2[h] * tanhf(a);
     }
     return 1.0f / (1.0f + expf(-out));
 }
@@ -97,10 +109,10 @@ static float net(const float *x)
 int ml_push(struct ml_state *m, const struct eeg_block *b)
 {
     if (!ml_features(m, b)) { m->score = 0.0f; return 0; }
-    m->score = net(m->feat);
-    if (m->score > ML_THRESHOLD) { m->above++; m->below = 0; }
-    else                         { m->below++; m->above = 0; }
-    if (!m->active && m->above >= ML_PERSIST) m->active = 1;
-    if (m->active && m->below >= ML_RELEASE) m->active = 0;
+    m->score = net(m->model, m->feat);
+    if (m->score > m->model->threshold) { m->above++; m->below = 0; }
+    else                                { m->below++; m->above = 0; }
+    if (!m->active && m->above >= m->model->persist) m->active = 1;
+    if (m->active && m->below >= m->model->release) m->active = 0;
     return m->active;
 }

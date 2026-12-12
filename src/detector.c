@@ -129,6 +129,9 @@ int main(void)
     det_init(&det, &cfg);
     ml_init(&ml);
     if ((s = getenv("TETHER_DETECTOR")) != NULL && strcmp(s, "rule") == 0) use_ml = 0;
+    /* TETHER_MODEL names the patient whose weights to use. */
+    if ((s = getenv("TETHER_MODEL")) != NULL && *s && !ml_select(&ml, s))
+        telem(1, "\"ev\":\"error\",\"what\":\"no model for that patient, using %s\"", ml.model->name);
 
     for (i = 0; i < 50 && (eeg = open(TETHER_EEG_DEV, O_RDONLY)) == -1; i++) usleep(100000);
     if (eeg == -1) { perror("open " TETHER_EEG_DEV); return 1; }
@@ -139,8 +142,8 @@ int main(void)
      * be the very crash that got us restarted). */
     if (read_fault(seen_word, sizeof seen_word, &seen_nonce) == 0) seen_word[0] = '\0';
 
-    telem(1, "\"ev\":\"detector_start\",\"pid\":%d,\"uid\":%d,\"kind\":\"%s\",\"k_ll\":%.2f,\"k_area\":%.2f",
-          (int)getpid(), (int)getuid(), use_ml ? "ml" : "rule", cfg.k_ll, cfg.k_area);
+    telem(1, "\"ev\":\"detector_start\",\"pid\":%d,\"uid\":%d,\"kind\":\"%s\",\"model\":\"%s\",\"k_ll\":%.2f,\"k_area\":%.2f",
+          (int)getpid(), (int)getuid(), use_ml ? "ml" : "rule", use_ml ? ml.model->name : "", cfg.k_ll, cfg.k_area);
 
     for (;;) {
         int active;

@@ -253,6 +253,7 @@ const FAULTS = [["crash","Crash it","The program dies"],["hang","Freeze it","It 
 const REASON = { clip_amplitude:"current too high", clip_charge:"too much charge", clip_duration:"burst too long",
   bad_params:"invalid settings", stale_eeg:"brain data too old", min_gap:"too soon after the last pulse",
   episode_cap:"limit for this episode reached", battery_save:"battery low, so follow-up pulses are trimmed", daily_cap:"daily limit reached", not_trusted:"detector not trusted right now" };
+const UNSEEN = ["chb01_21", "chb01_26", "chb03_34", "chb03_35", "chb03_36"];   // kept aside in tools/train_ml.py
 const WINDOW = 30, BLOCK = 0.125;          // seconds of EEG shown, seconds per block
 let S, dirty = true, hoverX = null;
 
@@ -329,7 +330,7 @@ function handle(m) {
     else if (m.to === "quarantine") say("bad", "Detector locked out for 10 seconds: " + m.why, at);
     else say("bad", "Backup takes over: " + m.why, at);
     break;
-  case "detector_start": say("info", m.kind === "ml" ? "Detector started: small AI model" : "Detector started: fixed rules", at); break;
+  case "detector_start": say("info", m.kind === "ml" ? "Detector started: small AI model trained on patient " + m.model : "Detector started: fixed rules", at); break;
   case "detector_new": S.det = "warm"; S.alarm.detector = 0; if (!S.mode) S.mode = "fallback"; say("info", "New detector connected. It must warm up before it is trusted", at); break;
   case "detect": S.alarm.detector = m.active; if (m.active) flash("warn", "Seizure detected", "The detector is asking the guardian for stimulation.", 2500, 1); span("detector", m.active, at); say("info", m.active ? "Detector sees a seizure" : "Detector: seizure pattern over", at); break;
   case "backup_detect": S.alarm.backup = m.active; span("backup", m.active, at); if (m.active) say("info", "Backup sees a seizure", at); break;
@@ -473,7 +474,7 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 async function until(test, ms) { const t = performance.now(); while (demo.on && !test() && performance.now() - t < ms) await pause(100); }
 async function runDemo() {
   const steps = [
-    ["A real seizure from a real recording", async () => { await until(() => S.n >= 1, 40000); await until(() => !S.alarm.detector && !S.alarm.backup, 20000); await pause(1500); }],
+    ["A real seizure the model has never seen", async () => { await until(() => S.n >= 1, 40000); await until(() => !S.alarm.detector && !S.alarm.backup, 20000); await pause(1500); }],
     ["The detector tries to go around the guardian", async () => { await post("/fault", { kind:"rogue" }); await pause(5000); }],
     ["The detector uses out-of-date brain data", async () => { await post("/fault", { kind:"stale" }); await pause(4500); }],
     ["The detector crashes", async () => { await post("/fault", { kind:"crash" }); await until(() => S.mode !== "normal", 5000); await until(() => S.mode === "normal", 25000); await pause(2500); }],
@@ -485,7 +486,7 @@ async function runDemo() {
     ["Checking that nobody altered the decision log", async () => { await post("/verify", {}); await pause(5000); }],
   ];
   demo.on = true; demo.cap = "Demo: starting"; dirty = true;
-  const rec = [...$("rec").options].some(o => o.value === "chb01_03") ? "chb01_03" : $("rec").value;
+  const rec = [...$("rec").options].some(o => o.value === "chb01_21") ? "chb01_21" : $("rec").value;
   $("rec").value = rec; $("speed").value = "5"; $("skip").checked = true; location.hash = "#live";
   await post("/start", { rec, speed:5, detector:$("det").value, skip:true });
   await until(() => S.run.running && S.mode === "normal", 40000);
@@ -505,7 +506,9 @@ addEventListener("resize", () => dirty = true); matchMedia("(prefers-color-schem
 
 reset();
 fetch("/info").then(r => r.json()).then(i => {
-  for (const n of i.recordings) $("rec").add(new Option(n === "synth" ? "Made-up test signal" : "Real patient: " + n, n));
+  // recordings the models never saw in training come first
+  const label = n => n === "synth" ? "Made-up test signal" : "Patient " + (n.startsWith("chb03") ? 2 : 1) + ": " + n + (UNSEEN.includes(n) ? ", new to the model" : ", used in training");
+  for (const n of [...i.recordings].sort((a, b) => UNSEEN.includes(b) - UNSEEN.includes(a) || a.localeCompare(b))) $("rec").add(new Option(label(n), n));
   for (const s of i.speeds) $("speed").add(new Option(s === 1 ? "1x (real time)" : s + "x", s));
   $("speed").value = i.run.speed; $("det").value = i.run.detector; if (i.run.rec) $("rec").value = i.run.rec;
 });

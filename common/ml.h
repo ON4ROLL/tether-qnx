@@ -4,7 +4,9 @@
  * it; its backup stays the fixed rule in features.c.
  *
  * tools/train_ml.py calls this same file for its features, so what is trained
- * on is exactly what runs on the target. Weights live in ml_weights.h. */
+ * on is exactly what runs on the target. Each patient has their own weights,
+ * in ml_weights_<patient>.h, because a model trained on one person does not
+ * carry over to another. */
 #ifndef TETHER_ML_H
 #define TETHER_ML_H
 
@@ -18,7 +20,16 @@
 #define ML_WARMUP  80                         /* same as the rule: 10 s   */
 #define ML_HIDDEN  8
 
+struct ml_model {
+    const char *name;                         /* the patient it was trained on */
+    float threshold;
+    int   persist, release;                   /* blocks */
+    float mean[ML_FEATS], istd[ML_FEATS];
+    float w1[ML_HIDDEN][ML_FEATS], b1[ML_HIDDEN], w2[ML_HIDDEN], b2;
+};
+
 struct ml_state {
+    const struct ml_model *model;
     double  z[EEG_NCH][ML_BANDS][2][2];       /* biquad memory */
     float   hist[ML_HIST][ML_RAW];
     int     hist_n, hist_i, blocks;
@@ -30,7 +41,10 @@ struct ml_state {
     int     above, below, active;
 };
 
+/* Starts with the first model. ml_select() switches to the one trained on the
+ * named patient and returns 1, or returns 0 and changes nothing. */
 void ml_init(struct ml_state *m);
+int  ml_select(struct ml_state *m, const char *patient);
 /* Update feat[]. Returns 1 once warmed up, 0 before. */
 int  ml_features(struct ml_state *m, const struct eeg_block *b);
 /* Feed one block. Returns 1 while a seizure event is active. */
