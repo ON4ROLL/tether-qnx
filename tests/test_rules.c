@@ -2,6 +2,7 @@
  * Build and run with: make test */
 #include "../common/rules.h"
 #include "../common/features.h"
+#include "../common/trust.h"
 #include "synth.h"
 #include <stdio.h>
 #include <string.h>
@@ -142,8 +143,70 @@ static void test_detector(void)
     CHECK(!false_alarm && first >= 0 && first * 0.125 - on < 5.0);
 }
 
+static void test_trust_rules(void)
+{
+    struct g_trust t; int i;
+    g_trust_init(&t, 88, 8);
+    for (i = 0; i < 87; i++) { g_trust_eeg_block(&t); g_trust_heartbeat(&t); CHECK(!g_trust_ready(&t, 0)); }
+    g_trust_eeg_block(&t); g_trust_heartbeat(&t);
+    CHECK(g_trust_ready(&t, 0));
+    CHECK(!g_trust_ready(&t, 1));          /* no handover in mid-event */
+
+    /* a warmed-up detector that was briefly late only needs a new streak */
+    g_trust_lost(&t);
+    CHECK(!g_trust_ready(&t, 0));
+    for (i = 0; i < 8; i++) { g_trust_eeg_block(&t); g_trust_heartbeat(&t); }
+    CHECK(g_trust_ready(&t, 0));
+
+    /* a restarted one starts over, and cannot rush by flooding heartbeats */
+    g_trust_new_detector(&t);
+    for (i = 0; i < 100000; i++) g_trust_heartbeat(&t);
+    CHECK(!g_trust_ready(&t, 0));
+    /* nor is it ready if EEG flowed but it did not keep up */
+    g_trust_new_detector(&t);
+    for (i = 0; i < 200; i++) g_trust_eeg_block(&t);
+    for (i = 0; i < 20; i++) g_trust_heartbeat(&t);
+    CHECK(!g_trust_ready(&t, 0));
+}
+
+/* The gap found in the first QNX run: the detector crashes, and a seizure
+ * starts while its replacement is still warming up. Whatever the delay
+ * between crash and onset, whoever is in charge must treat the seizure. */
+static void test_restart_before_seizure(void)
+{
+    const double on = 120.0, off = 150.0;
+    double delay, worst = 0;
+    for (delay = 0.0; delay <= 16.0; delay += 0.5) {
+        struct det_config dc, bc; struct det_state det, bak; struct g_trust t;
+        uint32_t seq; double treated = -1;
+        uint32_t crash = (uint32_t)((on - delay) * EEG_FS / EEG_BLOCK);
+        int trusted = 0;
+        det_config_default(&dc); det_config_backup(&bc);
+        det_init(&det, &dc); det_init(&bak, &bc);
+        g_trust_init(&t, dc.warmup + dc.persist, 8);
+        srand(3);
+        for (seq = 0; seq < (uint32_t)(off * 8) && treated < 0; seq++) {
+            struct eeg_block b; int da, ba;
+            synth_block(&b, seq, on, off);
+            if (seq == crash) { det_init(&det, &dc); g_trust_new_detector(&t); trusted = 0; }
+            ba = det_push(&bak, &b);
+            g_trust_eeg_block(&t);
+            g_trust_heartbeat(&t);
+            if (!trusted) trusted = g_trust_ready(&t, ba);
+            da = det_push(&det, &b);
+            if ((trusted ? da : ba) && seq * 0.125 >= on) treated = seq * 0.125 - on;
+        }
+        CHECK(treated >= 0 && treated < 5.0);
+        if (treated < 0) treated = off - on;       /* never treated */
+        if (treated > worst) worst = treated;
+    }
+    printf("  restart 0-16 s before a seizure: worst time to treatment %.2f s\n", worst);
+}
+
 int main(void)
 {
+    test_trust_rules();
+    test_restart_before_seizure();
     test_accept_and_gap();
     test_clip();
     test_bad_and_stale();

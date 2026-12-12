@@ -9,7 +9,8 @@
  *    crashed detector at once.
  *  - When the detector is late, dead or misbehaving, the guardian stops
  *    trusting it and runs its own small backup detector (Simplex pattern)
- *    until the detector has proved itself healthy again.
+ *    until the detector has proved itself healthy again and has had
+ *    time to finish its warm-up (common/trust.h).
  *
  * It starts as root only to register its name, then drops to an
  * unprivileged uid. /dev/stim accepts writes from that uid alone.
@@ -31,6 +32,7 @@
 #include "../common/rules.h"
 #include "../common/features.h"
 #include "../common/telem.h"
+#include "../common/trust.h"
 
 #define PULSE_TICK        (_PULSE_CODE_MINAVAIL + 1)
 #define TICK_MS           25
@@ -50,7 +52,8 @@ static struct g_state st;
 static enum mode mode = M_FALLBACK;      /* nobody is trusted at start */
 static int stim_fd = -1;
 static int64_t last_hb_ms;
-static int hb_streak;
+static struct g_trust trust;             /* see common/trust.h */
+static int backup_active;                /* backup sees a seizure now */
 static int det_scoid = -1;
 static int kicked;
 static int64_t strike_ms[STRIKE_LIMIT];
@@ -66,7 +69,7 @@ static void set_mode(enum mode m, const char *why)
     telem(1, "\"ev\":\"mode\",\"from\":\"%s\",\"to\":\"%s\",\"why\":\"%s\"",
           mode_name[mode], mode_name[m], why);
     mode = m;
-    hb_streak = 0;
+    g_trust_lost(&trust);
 }
 
 /* Check one request and, if allowed, command the stimulator.
@@ -143,11 +146,16 @@ static void on_request(rcvid_t rcvid, const struct tmsg_req *rq, uint64_t t0)
 static void on_heartbeat(rcvid_t rcvid, int scoid)
 {
     pthread_mutex_lock(&mu);
+    if (scoid != det_scoid) {               /* a new process: not warmed up */
+        g_trust_new_detector(&trust);
+        det_scoid = scoid;
+        telem(1, "\"ev\":\"detector_new\",\"warmup_blocks\":%d", trust.need_blocks);
+    }
     last_hb_ms = now_ms();
-    det_scoid = scoid;
     kicked = 0;
-    if (mode == M_FALLBACK && ++hb_streak >= HB_TRUST_STREAK)
-        set_mode(M_NORMAL, "detector healthy");
+    g_trust_heartbeat(&trust);
+    if (mode == M_FALLBACK && g_trust_ready(&trust, backup_active))
+        set_mode(M_NORMAL, "detector healthy and warmed up");
     pthread_mutex_unlock(&mu);
     MsgReply(rcvid, EOK, NULL, 0);
 }
@@ -220,6 +228,10 @@ static void *backup_thread(void *arg)
             continue;
         }
         active = det_push(&det, &b);
+        pthread_mutex_lock(&mu);
+        backup_active = active;
+        g_trust_eeg_block(&trust);
+        pthread_mutex_unlock(&mu);
         if (active != was_active) {
             telem(1, "\"ev\":\"backup_detect\",\"active\":%d,\"ll_ratio\":%.2f", active, det.ll_ratio);
             was_active = active;
@@ -256,6 +268,7 @@ int main(void)
     struct itimerspec its;
     struct sched_param sp;
     pthread_attr_t pa;
+    struct det_config dc;
     pthread_t tid;
     timer_t timer;
     int coid, i;
@@ -263,6 +276,10 @@ int main(void)
     telem_init("guardian");
     g_limits_default(&lim);
     g_state_init(&st);
+    /* Warm-up plus the blocks needed to confirm an event, so the detector
+     * can already act on whatever is happening when it takes over. */
+    det_config_default(&dc);
+    g_trust_init(&trust, dc.warmup + dc.persist, HB_TRUST_STREAK);
 
     sp.sched_priority = TETHER_PRIO_TRUSTED;
     pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
