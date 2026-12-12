@@ -1,9 +1,10 @@
 #!/bin/sh
 # Start Tether on the QNX target. Run as root from the deploy directory.
-#   ./run.sh [recording] [speed]
+#   ./run.sh [recording] [speed] [start_seconds]
 # Set TETHER_TELEM=10.0.2.2:9000 to stream telemetry to the host dashboard
 # (10.0.2.2 is the host as seen from a QEMU user-mode network guest).
 DIR=$(cd "$(dirname "$0")" && pwd)
 REC=${1:-$DIR/data/synth.teeg}
 SPEED=${2:-1}
-exec "$DIR/supervisor" -b "$DIR" -x "$SPEED" "$REC"
+START=${3:-0}
+exec "$DIR/supervisor" -b "$DIR" -x "$SPEED" -s "$START" "$REC"

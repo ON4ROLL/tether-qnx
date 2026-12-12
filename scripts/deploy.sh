@@ -12,6 +12,13 @@ DEST=${TETHER_DEST:-/data/tether}
 OPT="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
 [ -f "$KEY" ] && OPT="-i $KEY $OPT"
 ssh $OPT -p "$PORT" "$HOST" "mkdir -p $DEST/data && chmod 755 $DEST"
+# A running program cannot be overwritten, so stop Tether and wait for it to go.
+ssh $OPT -p "$PORT" "$HOST" 'slay -f supervisor detector guardian stim eeg >/dev/null 2>&1
+n=0
+while pidin -f n | grep -E "(supervisor|detector|guardian|stim|eeg)" >/dev/null; do
+    n=$((n+1)); [ $n -gt 10 ] && { echo "deploy: Tether is still running" >&2; exit 1; }
+    sleep 1
+done'
 scp $OPT -P "$PORT" build/"$ARCH"/eeg build/"$ARCH"/stim build/"$ARCH"/guardian \
     build/"$ARCH"/detector build/"$ARCH"/supervisor scripts/faultctl scripts/run.sh "$HOST:$DEST/"
 scp $OPT -P "$PORT" data/*.teeg "$HOST:$DEST/data/"

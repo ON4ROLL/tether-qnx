@@ -14,8 +14,10 @@ QNX Global Hackathon 2026, Robotics & Medical.
 
 > **Status: work in progress.** All five processes build for QNX 8.0 and run on
 > a QEMU x86_64 guest. All six injected faults were exercised once on
-> 12 December 2026 with a **synthetic** recording. Runs on real EEG and a repeated
-> fault campaign with timing statistics are still to come.
+> 12 December 2026 with a **synthetic** recording. Three real recordings were
+> replayed the same day: the detector caught 2 of 3 seizures, with 2 false alarms
+> (see [First real recordings](#first-real-recordings)). Tuning, more recordings
+> and a repeated fault campaign with timing statistics are still to come.
 
 ## What is real and what is simulated
 
@@ -91,6 +93,32 @@ make
 /data/tether/faultctl crash       # also: hang, flood, overdrive, stale, rogue
 cat /dev/stim                     # pulse log summary
 ```
+
+### Live dashboard
+
+```sh
+python3 tools/dashboard.py        # then open http://localhost:8765
+```
+
+Run it on the build host instead of steps 4 (run) and 5. It shows the EEG,
+alarms, pulses and guardian decisions live, and has buttons to start a replay
+and inject each fault. It needs only the Python standard library, and listens on
+127.0.0.1 only.
+
+### First real recordings
+
+CHB-MIT patient `chb01`, 12 minutes around one marked seizure each, default
+detector settings, replayed on the QNX guest at 20x on 12 December 2026:
+
+| Recording | Marked seizure | Detector alarm after marked onset | False alarms |
+| --- | --- | --- | --- |
+| `chb01_03` | 40 s | 6 s | 0 |
+| `chb01_04` | 27 s | 1.5 s | 2 |
+| `chb01_15` | 40 s | **missed** | 0 |
+
+This is one patient and three seizures, so it is a first look and not an accuracy
+figure. At 20x the guardian's limits still run in real time, so pulse counts and
+latencies from these runs are not reported.
 
 ## Evidence of QNX use
 
