@@ -49,6 +49,7 @@ td.i { width:22px; font-weight:700; } .ok { color:var(--good); } .bad { color:va
   <div><h1>Tether</h1><p>Simulated brain stimulator on QNX 8.0. Research demo, not a medical device.</p></div>
   <div class="controls">
     <label>Recording <select id="rec"></select></label>
+    <label>Detector <select id="det"><option value="ml">Small AI model</option><option value="rule">Fixed rules</option></select></label>
     <label>Speed <select id="speed"></select></label>
     <label><input type="checkbox" id="skip" checked> Skip to 1 minute before the seizure</label>
     <button class="primary" id="start">Start replay</button>
@@ -126,6 +127,7 @@ function handle(m) {
     else if (m.to === "quarantine") say("bad", "Detector locked out for 10 seconds: " + m.why, at);
     else say("bad", "Backup takes over: " + m.why, at);
     break;
+  case "detector_start": say("info", m.kind === "ml" ? "Detector started: small AI model" : "Detector started: fixed rules", at); break;
   case "detector_new": if (!S.mode) S.mode = "fallback"; say("info", "New detector connected. It must warm up before it is trusted", at); break;
   case "detect": span("detector", m.active, at); say("info", m.active ? "Detector sees a seizure" : "Detector: seizure pattern over", at); break;
   case "backup_detect": span("backup", m.active, at); if (m.active) say("info", "Backup sees a seizure", at); break;
@@ -200,7 +202,7 @@ async function post(path, body, btn) {
 }
 for (const [kind, name, hint] of FAULTS) { const b = document.createElement("button"), s = document.createElement("small");
   b.append(name); s.textContent = hint; b.append(s); b.onclick = () => post("/fault", { kind }, b); $("faults").append(b); }
-$("start").onclick = e => post("/start", { rec:$("rec").value, speed:+$("speed").value, skip:$("skip").checked }, e.currentTarget);
+$("start").onclick = e => post("/start", { rec:$("rec").value, speed:+$("speed").value, detector:$("det").value, skip:$("skip").checked }, e.currentTarget);
 $("stop").onclick = e => post("/stop", {}, e.currentTarget);
 $("c").onmousemove = e => { hoverX = e.offsetX; dirty = true; }; $("c").onmouseleave = () => { hoverX = null; dirty = true; };
 addEventListener("resize", () => dirty = true); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => dirty = true);
@@ -209,7 +211,7 @@ reset();
 fetch("/info").then(r => r.json()).then(i => {
   for (const n of i.recordings) $("rec").add(new Option(n === "synth" ? "Made-up test signal" : "Real patient: " + n, n));
   for (const s of i.speeds) $("speed").add(new Option(s === 1 ? "1x (real time)" : s + "x", s));
-  $("speed").value = i.run.speed; if (i.run.rec) $("rec").value = i.run.rec;
+  $("speed").value = i.run.speed; $("det").value = i.run.detector; if (i.run.rec) $("rec").value = i.run.rec;
 });
 const es = new EventSource("/events"); let fresh = true;
 es.onopen = () => fresh = true;

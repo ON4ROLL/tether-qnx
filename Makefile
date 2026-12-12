@@ -22,6 +22,10 @@ $(OUT)/%: src/%.c $(COMMON) $(HDRS)
 	@mkdir -p $(OUT)
 	$(QCC) $(CFLAGS) -o $@ $< $(COMMON) -lsocket -lm
 
+# Only the untrusted detector carries the learned model.
+$(OUT)/detector: COMMON += common/ml.c
+$(OUT)/detector: common/ml.c common/ml_weights.h
+
 test: build/host/test_rules
 	./build/host/test_rules
 

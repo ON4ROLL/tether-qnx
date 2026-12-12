@@ -36,7 +36,7 @@ cond = threading.Condition()
 history = collections.deque(maxlen=20000)   # (number, json text)
 counter = 0
 run_lock = threading.Lock()
-current = {"running": False, "rec": None, "speed": 1}
+current = {"running": False, "rec": None, "speed": 1, "detector": "ml"}
 
 
 def publish(text):
@@ -91,6 +91,7 @@ def action(path, body):
             rec, speed = body.get("rec"), body.get("speed")
             if rec not in recordings() or speed not in SPEEDS:
                 raise ValueError("unknown recording or speed")
+            kind = "rule" if body.get("detector") == "rule" else "ml"
             start = seizure_lead(rec) if body.get("skip") is True else 0
             vm_up()
             guest(STOP_CMD)
@@ -100,9 +101,9 @@ def action(path, body):
                                stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=True)
             with cond:
                 history.clear()
-            current.update(running=True, rec=rec, speed=speed)
+            current.update(running=True, rec=rec, speed=speed, detector=kind)
             publish(json.dumps({"ev": "run", **current}))
-            guest(f"TETHER_TELEM=10.0.2.2:{UDP_PORT} nohup {GUEST_DIR}/run.sh "
+            guest(f"TETHER_DETECTOR={kind} TETHER_TELEM=10.0.2.2:{UDP_PORT} nohup {GUEST_DIR}/run.sh "
                   f"{GUEST_DIR}/data/{rec}.teeg {speed} {start} >{GUEST_DIR}/live.log 2>&1 </dev/null &")
         elif path == "/stop":
             guest(STOP_CMD)

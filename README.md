@@ -25,8 +25,10 @@ QNX Global Hackathon 2026, Robotics & Medical.
   logs the pulse it would deliver.
 - **The EEG is real**, from the CHB-MIT Scalp EEG Database. Scalp EEG stands in
   for the implanted recordings a real device would see.
-- **Today's implants use fixed rules, not learning AI.** The detector here is
-  rule-based (line length and area) in that same style.
+- **Today's implants use fixed rules, not learning AI.** The guardian's backup
+  detector is rule-based (line length and area) in that same style. The
+  untrusted detector runs a small learned model by default, which is the kind
+  of component the guardian exists to contain.
 - **Recordings cannot react to stimulation.** Tether makes no claim about patient
   outcomes. The claim is narrower: unsafe commands are blocked and deadlines met.
 - **The limits are illustrative**, not clinical values.
@@ -40,7 +42,7 @@ Five separate QNX processes:
 | Process | Role | Trust | QNX mechanism |
 | --- | --- | --- | --- |
 | `eeg` | Replays a recording at 256 Hz as `/dev/eeg` | trusted | resource manager, timer pulse |
-| `detector` | Line-length and area seizure detector | **untrusted**, unprivileged user, low priority | `MsgSend` to the guardian |
+| `detector` | Small learned seizure detector (or the fixed rule) | **untrusted**, unprivileged user, low priority | `MsgSend` to the guardian |
 | `guardian` | Checks every request, enforces the heartbeat deadline, runs the backup detector | trusted, `SCHED_FIFO` high priority | `name_attach`, `MsgReceive`/`MsgReply`, timer and disconnect pulses |
 | `stim` | Simulated stimulator at `/dev/stim` | trusted | resource manager, client credential check |
 | `supervisor` | Starts everything, restarts what dies | trusted | pulses, `ConnectClientInfo` |
@@ -116,9 +118,38 @@ detector settings, replayed on the QNX guest at 20x on 12 December 2026:
 | `chb01_04` | 27 s | 1.5 s | 2 |
 | `chb01_15` | 40 s | **missed** | 0 |
 
-This is one patient and three seizures, so it is a first look and not an accuracy
+These are short clips of one patient, so this is a first look and not an accuracy
 figure. At 20x the guardian's limits still run in real time, so pulse counts and
 latencies from these runs are not reported.
+
+### Small learned detector
+
+`common/ml.c` is a network with one hidden layer of 8 units (337 weights) over
+40 inputs: band power in four bands and line length, per channel, each relative
+to its own slow baseline. It is plain C with no libraries. `tools/train_ml.py`
+trains it with numpy in under a minute on a laptop processor and writes
+`common/ml_weights.h`. The trainer computes its inputs with the same C file, so
+what is trained is what runs.
+
+The split was fixed before training: five recordings of patient `chb01` to
+train and choose settings (by leaving one out at a time), and the two latest
+recordings kept aside and scored once. Whole recordings were used, so false
+alarms are counted over ordinary EEG too.
+
+| Kept-aside recordings (1.6 h, 2 seizures) | Caught | Delay after marked onset | False alarms |
+| --- | --- | --- | --- |
+| Fixed rule | 2 of 2 | 5.0 s, 13.8 s | 15 |
+| Learned model | 2 of 2 | 4.2 s, 15.1 s | 4 |
+
+On the five training recordings, each scored by a model that had not seen it
+(three random starts, so 15 seizure tests over 15 h): the model caught 15 of 15
+with 1.2 false alarms per hour and a median delay of 5.6 s; the rule caught 4 of
+5 with 4.2 per hour and a median delay of 2.7 s.
+
+Limits: one patient, seven seizures, scalp EEG, and the model is trained on the
+same patient it is tested on. Two to four false alarms per hour is far too many
+for a real device. The model is slower than the rule on some seizures. Run
+`TETHER_DETECTOR=rule` to use the fixed rule instead.
 
 ## Evidence of QNX use
 

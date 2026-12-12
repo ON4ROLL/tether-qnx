@@ -1,5 +1,6 @@
 /* detector: the UNTRUSTED part. It reads EEG from /dev/eeg, runs the
- * rule-based seizure detector, and asks the guardian for stimulation. It
+ * seizure detector (a small learned model by default, or the fixed rule
+ * with TETHER_DETECTOR=rule), and asks the guardian for stimulation. It
  * runs as an unprivileged user at low priority and has no way to reach the
  * stimulator except through the guardian.
  *
@@ -24,6 +25,7 @@
 
 #include "../common/tether.h"
 #include "../common/features.h"
+#include "../common/ml.h"
 #include "../common/telem.h"
 
 #define EPISODE_MAX 5
@@ -106,6 +108,8 @@ int main(void)
 {
     struct det_config cfg;
     struct det_state det;
+    struct ml_state ml;
+    int use_ml = 1;
     struct eeg_block b;
     struct sched_param sp;
     struct tmsg_hb hb;
@@ -123,6 +127,8 @@ int main(void)
     if ((s = getenv("TETHER_K_LL")) != NULL) cfg.k_ll = atof(s);
     if ((s = getenv("TETHER_K_AREA")) != NULL) cfg.k_area = atof(s);
     det_init(&det, &cfg);
+    ml_init(&ml);
+    if ((s = getenv("TETHER_DETECTOR")) != NULL && strcmp(s, "rule") == 0) use_ml = 0;
 
     for (i = 0; i < 50 && (eeg = open(TETHER_EEG_DEV, O_RDONLY)) == -1; i++) usleep(100000);
     if (eeg == -1) { perror("open " TETHER_EEG_DEV); return 1; }
@@ -133,8 +139,8 @@ int main(void)
      * be the very crash that got us restarted). */
     if (read_fault(seen_word, sizeof seen_word, &seen_nonce) == 0) seen_word[0] = '\0';
 
-    telem(1, "\"ev\":\"detector_start\",\"pid\":%d,\"uid\":%d,\"k_ll\":%.2f,\"k_area\":%.2f",
-          (int)getpid(), (int)getuid(), cfg.k_ll, cfg.k_area);
+    telem(1, "\"ev\":\"detector_start\",\"pid\":%d,\"uid\":%d,\"kind\":\"%s\",\"k_ll\":%.2f,\"k_area\":%.2f",
+          (int)getpid(), (int)getuid(), use_ml ? "ml" : "rule", cfg.k_ll, cfg.k_area);
 
     for (;;) {
         int active;
@@ -159,11 +165,11 @@ int main(void)
             run_fault(word, &b);
         }
 
-        active = det_push(&det, &b);
+        active = use_ml ? ml_push(&ml, &b) : det_push(&det, &b);
         if (active != was_active) {
             telem(1, "\"ev\":\"detect\",\"active\":%d,\"seq\":%u,\"label\":%u,"
-                     "\"ll_ratio\":%.2f,\"area_ratio\":%.2f",
-                  active, b.seq, b.label, det.ll_ratio, det.area_ratio);
+                     "\"ll_ratio\":%.2f,\"area_ratio\":%.2f,\"score\":%.3f",
+                  active, b.seq, b.label, det.ll_ratio, det.area_ratio, ml.score);
             was_active = active;
             if (active) episode = 0;
         }

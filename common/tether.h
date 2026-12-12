@@ -20,6 +20,11 @@
 #define TETHER_PRIO_TRUSTED  50
 #define TETHER_PRIO_DETECTOR 10
 
+/* Longest warm-up and confirmation, in EEG blocks, of any detector the
+ * untrusted process may run. The guardian waits this long before trusting it. */
+#define DET_MAX_WARMUP  80
+#define DET_MAX_PERSIST 24
+
 /* ---- EEG stream ------------------------------------------------------ */
 #define EEG_FS       256   /* samples per second                */
 #define EEG_NCH      4     /* channels kept from the recording  */

@@ -279,7 +279,7 @@ int main(void)
     /* Warm-up plus the blocks needed to confirm an event, so the detector
      * can already act on whatever is happening when it takes over. */
     det_config_default(&dc);
-    g_trust_init(&trust, dc.warmup + dc.persist, HB_TRUST_STREAK);
+    g_trust_init(&trust, DET_MAX_WARMUP + DET_MAX_PERSIST, HB_TRUST_STREAK);
 
     sp.sched_priority = TETHER_PRIO_TRUSTED;
     pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
