@@ -23,6 +23,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from verify_log import verify
 VM = os.path.join(ROOT, "scripts", "vm.sh")
 HTTP_PORT = int(os.environ.get("TETHER_DASH_PORT", "8765"))
 UDP_PORT = int(os.environ.get("TETHER_UDP_PORT", "9000"))
@@ -113,6 +115,9 @@ def action(path, body):
             if body.get("kind") not in FAULTS:
                 raise ValueError("unknown fault")
             guest(f"{GUEST_DIR}/faultctl {body['kind']}")
+        elif path == "/verify":
+            entries, problem = verify(guest(f"cat {GUEST_DIR}/decisions.log"))
+            publish(json.dumps({"ev": "verified", "entries": entries, "problem": problem}))
         elif path == "/battery":
             if body.get("pct") not in (15, 100):
                 raise ValueError("unknown battery level")

@@ -12,7 +12,7 @@ QCC      ?= qcc -Vgcc_nto$(QNX_ARCH)
 CFLAGS   ?= -O2 -g -Wall -Wextra -std=gnu11
 OUT      := build/$(QNX_ARCH)
 
-COMMON := common/rules.c common/features.c common/trust.c common/telem.c
+COMMON := common/rules.c common/features.c common/trust.c common/telem.c common/seal.c
 HDRS   := $(wildcard common/*.h)
 BINS   := $(OUT)/eeg $(OUT)/stim $(OUT)/guardian $(OUT)/detector $(OUT)/supervisor
 
@@ -29,9 +29,9 @@ $(OUT)/detector: common/ml.c common/ml_weights.h
 test: build/host/test_rules
 	./build/host/test_rules
 
-build/host/test_rules: tests/test_rules.c tests/synth.h common/rules.c common/features.c common/trust.c $(HDRS)
+build/host/test_rules: tests/test_rules.c tests/synth.h common/rules.c common/features.c common/trust.c common/seal.c $(HDRS)
 	@mkdir -p build/host
-	$(CC) -std=c11 -D_DEFAULT_SOURCE -O2 -Wall -Wextra -o $@ tests/test_rules.c common/rules.c common/features.c common/trust.c -lm
+	$(CC) -std=c11 -D_DEFAULT_SOURCE -O2 -Wall -Wextra -o $@ tests/test_rules.c common/rules.c common/features.c common/trust.c common/seal.c -lm
 
 sim: build/host/sim_host
 

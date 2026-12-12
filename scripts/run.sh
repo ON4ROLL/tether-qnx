@@ -8,4 +8,6 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 REC=${1:-$DIR/data/synth.teeg}
 SPEED=${2:-1}
 START=${3:-0}
+# The guardian seals every decision into this log (tools/verify_log.py checks it).
+export TETHER_LOG=${TETHER_LOG:-$DIR/decisions.log}
 exec "$DIR/supervisor" -b "$DIR" -x "$SPEED" -s "$START" "$REC"

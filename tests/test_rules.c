@@ -3,6 +3,7 @@
 #include "../common/rules.h"
 #include "../common/features.h"
 #include "../common/trust.h"
+#include "../common/seal.h"
 #include "synth.h"
 #include <stdio.h>
 #include <string.h>
@@ -75,6 +76,24 @@ static void test_episode_and_day(void)
     CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_REJECT && r == R_DAILY_CAP);
     t += 24LL * 3600 * 1000;                              /* next day */
     CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_ACCEPT);
+}
+
+/* The log seal: SHA-256 against the published test vectors, then the chain. */
+static void test_seal(void)
+{
+    char a[SEAL_HEX], b[SEAL_HEX], c[SEAL_HEX];
+    seal_line("", "abc", a);
+    CHECK(strcmp(a, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0);
+    seal_line("", "", a);
+    CHECK(strcmp(a, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") == 0);
+    seal_line("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "", a);   /* two blocks */
+    CHECK(strcmp(a, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1") == 0);
+    seal_line(SEAL_FIRST, "{\"n\":1,\"ev\":\"start\"", a);
+    seal_line(a, "{\"n\":2,\"verdict\":\"ACCEPT\"", b);
+    seal_line(a, "{\"n\":2,\"verdict\":\"REJECT\"", c);
+    CHECK(strcmp(b, c) != 0);                             /* an edit changes the seal */
+    seal_line(SEAL_FIRST, "{\"n\":2,\"verdict\":\"ACCEPT\"", c);
+    CHECK(strcmp(b, c) != 0);                             /* so does a missing line before it */
 }
 
 /* A low battery trims follow-up therapies and never the first one. */
@@ -245,6 +264,7 @@ int main(void)
     test_bad_and_stale();
     test_episode_and_day();
     test_battery();
+    test_seal();
     test_fuzz();
     test_detector();
     printf("%d checks, %d failures\n", checks, failures);
