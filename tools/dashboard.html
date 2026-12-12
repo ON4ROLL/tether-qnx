@@ -25,7 +25,7 @@ html,body { margin:0; }
 body { background:var(--page); color:var(--ink); font:16px/1.5 var(--sans); -webkit-font-smoothing:antialiased; }
 .skip { position:absolute; left:-999px; top:8px; background:var(--ink); color:var(--surface); padding:8px 12px; border-radius:var(--r-sm); z-index:5; }
 .skip:focus { left:16px; }
-main { max-width:1520px; margin:0 auto; padding:var(--s4) var(--s6) var(--s6); display:grid; gap:var(--s4); }
+main { max-width:none; margin:0; padding:var(--s4) var(--s6) var(--s6); display:grid; gap:var(--s4); }
 @keyframes enter { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
 main > * { animation:enter .5s cubic-bezier(.2,.7,.2,1) both; }
 main > :nth-child(2) { animation-delay:.06s; } main > :nth-child(3) { animation-delay:.12s; } main > :nth-child(n+4) { animation-delay:.18s; }
@@ -66,7 +66,7 @@ button.primary { background:var(--ink); color:var(--surface); border-color:var(-
 .band .say { font:700 clamp(28px, min(3.2vw, 6.4vh), 54px)/1.08 var(--display); letter-spacing:-.03em; margin:2px 0 var(--s1); }
 .band .why { font-size:17px; color:var(--ink); opacity:.85; min-height:26px; }
 
-.stage { display:grid; grid-template-columns:minmax(0,8fr) minmax(0,4fr); gap:var(--s4); align-items:start; }
+.stage { display:grid; grid-template-columns:minmax(0,1fr) clamp(380px, 30vw, 620px); gap:var(--s4); align-items:start; }
 .col { display:grid; gap:var(--s4); min-width:0; }
 .cardhead { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:var(--s2) var(--s4); margin-bottom:var(--s3); }
 .cardhead span { color:var(--ink2); font:15px var(--mono); }
@@ -86,8 +86,8 @@ button.primary { background:var(--ink); color:var(--surface); border-color:var(-
 
 /* numbers that say why they matter */
 .band > div:nth-child(2) { flex:1; min-width:0; }
-.stats { display:flex; gap:var(--s5); flex:none; }
-.stat { width:168px; }
+.stats { display:flex; gap:clamp(24px, 2.5vw, 56px); flex:none; }
+.stat { width:clamp(168px, 12vw, 260px); }
 .stat .v { font:650 clamp(24px, min(2.2vw, 4.6vh), 34px)/1.1 var(--display); letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
 .stat .k { font-size:14px; line-height:1.35; color:var(--ink); opacity:.85; }
 .meter { height:6px; border-radius:99px; background:color-mix(in srgb, var(--ink) 14%, transparent); overflow:hidden; margin-top:6px; }
