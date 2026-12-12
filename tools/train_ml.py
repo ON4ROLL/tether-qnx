@@ -13,7 +13,7 @@ Protocol, fixed before any model was trained:
 
 Needs numpy and a C compiler.
 
-usage: train_ml.py [--final]
+usage: train_ml.py [--final] [--score-only]
 """
 import argparse
 import ctypes as C
@@ -28,8 +28,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from prep_chbmit import parse_summary, read_edf
 
-TRAIN = ["chb01_03", "chb01_04", "chb01_15", "chb01_16", "chb01_18"]
-TEST = ["chb01_21", "chb01_26"]
+# Seizure recordings, then seizure-free hours. TEST is later in time than TRAIN.
+TRAIN = ["chb01_03", "chb01_04", "chb01_15", "chb01_16", "chb01_18",
+         "chb01_01", "chb01_02", "chb01_05", "chb01_06", "chb01_07", "chb01_08", "chb01_09", "chb01_10"]
+TEST = ["chb01_21", "chb01_26",
+        "chb01_22", "chb01_23", "chb01_24", "chb01_25", "chb01_27", "chb01_29"]
 CHANNELS = ["F7-T7", "T7-P7", "F8-T8", "T8-P8"]
 FS, BLOCK, HIDDEN, WARMUP, NFEAT = 256, 32, 8, 80, 40
 BPS = FS // BLOCK                      # blocks per second
@@ -104,7 +107,7 @@ def load(lib, name):
     n = len(x) // BLOCK
     x = np.ascontiguousarray(x[: n * BLOCK])
     with open(os.path.join(raw, name[:5] + "-summary.txt"), encoding="utf-8", errors="replace") as f:
-        sz = parse_summary(f.read())[name + ".edf"]
+        sz = parse_summary(f.read()).get(name + ".edf", [])
     F = np.zeros((n, NFEAT), np.float32)
     lib.feats(ptr(x, C.c_int16), n, ptr(F, C.c_float))
     t = (np.arange(n) + 1) / BPS                       # time at the end of each block
@@ -178,8 +181,8 @@ def report(title, rows):
     hits = [d for _, ds, _ in rows for d in ds if d is not None]
     total, fa, hrs = sum(len(ds) for _, ds, _ in rows), sum(f for _, _, f in rows), sum(r["hours"] for r, _, _ in rows)
     for r, ds, f in rows:
-        print(f"   {r['name']}: " + ", ".join("MISSED" if d is None else f"caught after {d:.1f} s" for d in ds)
-              + f", {f} false alarm(s)")
+        print(f"   {r['name']}: " + "".join("MISSED, " if d is None else f"caught after {d:.1f} s, " for d in ds)
+              + f"{f} false alarm(s)")
     print(f"   total: {len(hits)}/{total} caught, median delay {np.median(hits) if hits else float('nan'):.1f} s, "
           f"{fa} false in {hrs:.1f} h = {fa / hrs:.2f} per hour", flush=True)
 
@@ -196,17 +199,28 @@ def rule_rows(lib, recs, backup=0):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--final", action="store_true", help="also score the kept-aside recordings")
+    ap.add_argument("--score-only", action="store_true", help="score the weights already in common/ on the kept-aside recordings")
     a = ap.parse_args()
     lib = build()
+    if a.score_only:
+        test = [load(lib, n) for n in TEST]
+        report("rule, kept-aside recordings", rule_rows(lib, test))
+        rows = []
+        for r in test:
+            act, sc = np.zeros(r["n"], np.uint8), np.zeros(r["n"], np.float32)
+            lib.ml(ptr(r["x"], C.c_int16), r["n"], ptr(act, C.c_ubyte), ptr(sc, C.c_float))
+            rows.append((r, *events(act, r)))
+        report("model already in common/ml_weights.h, kept-aside recordings", rows)
+        return
     recs = [load(lib, n) for n in TRAIN]
     report("rule, training recordings", rule_rows(lib, recs))
     report("backup rule, training recordings", rule_rows(lib, recs, 1))
 
     best = None
     for l2 in (1e-4, 1e-3, 1e-2):
-        # three seeds, so the choice does not hang on one lucky start
+        # two seeds, so the choice does not hang on one lucky start
         sc = {(s, k): score(train([r for r in recs if r is not recs[k]], l2, s), recs[k]["F"])
-              for s in range(3) for k in range(len(recs))}
+              for s in range(2) for k in range(len(recs))}
         for thr, persist in itertools.product((0.5, 0.7, 0.8, 0.9, 0.95, 0.98), (8, 12, 16, 24)):
             rows = [(recs[k], *events(post(v, thr, persist), recs[k])) for (s, k), v in sc.items()]
             ds = [d for _, dd, _ in rows for d in dd]
@@ -217,7 +231,7 @@ def main():
                 best = (cost, l2, thr, persist, rows)
     _, l2, thr, persist, rows = best
     print(f"\nchosen by leave-one-out: l2={l2} threshold={thr} persist={persist} blocks")
-    report("model, training recordings, each scored by a model that never saw it (3 seeds)", rows)
+    report("model, training recordings, each scored by a model that never saw it (2 seeds)", rows)
 
     net = train(recs, l2, 0)
     write_weights(WEIGHTS, net, thr, persist, "Trained on " + ", ".join(TRAIN) + " (CHB-MIT patient chb01).")
