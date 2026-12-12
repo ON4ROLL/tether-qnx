@@ -30,8 +30,9 @@ QNX Global Hackathon 2026, Robotics & Medical. Video script:
 
 > **Status, 13 December 2026.** All five processes build for QNX 8.0 and run on
 > a QEMU x86_64 guest. On recordings kept aside from training, the learned
-> detector caught 5 of 5 seizures in two patients (see
-> [Small learned detector](#small-learned-detector)). All six injected faults
+> detector caught 7 of 7 seizures in three patients, 2 of them in a
+> [final test](#final-test-on-untouched-recordings) run once after everything
+> was frozen. All six injected faults
 > are contained in the dashboard's demo run. Still to come: a repeated fault
 > campaign with timing statistics.
 
@@ -252,10 +253,46 @@ pulses and waste 17.5 and 38.9 pulses an hour. Shorter than this the model does
 not go: on `chb01` its score takes about 3 s to rise on the slower of the two
 seizures, whatever the settings, and adding a 0.5 s window did not help.
 
-Limits: two patients, five kept-aside seizures, scalp EEG. The 10 s gap between
+### Final test on untouched recordings
+
+Several settings above were chosen after looking at the kept-aside hours: 8
+channels, the two-stage scheme and its 10 s gap. That makes those numbers
+optimistic. So on 13 December 2026 everything was frozen (git tag
+`frozen-2026-12-13`) and scored once on recordings nothing had touched, with
+no changes afterwards.
+
+**A third patient, `chb05`.** The split was fixed before the data was
+downloaded: a model trained by the unchanged recipe on the first 3 seizures
+(9 h), scored on the last 2 (6 h).
+
+| `chb05`, 6.0 h, 2 seizures | Caught | Careful alarm after onset | First pulse, two-stage | False alarms | Stray pulses, two-stage |
+| --- | --- | --- | --- | --- | --- |
+| Fixed rule | **1 of 2** | 48.2 s, missed | | 103 (17 per hour) | |
+| Its own model | 2 of 2 | 9.4 s, 17.0 s | 4.2 s, 3.1 s | 1 (0.2 per hour) | 1.2 per hour |
+
+**Four more hours each from `chb01` and `chb03`**, with the shipped models.
+Neither patient has an unused seizure left, so these measure false alarms
+only.
+
+| 4.0 h each, no seizures | False alarms, kept-aside | False alarms, untouched | Stray pulses, kept-aside | Stray pulses, untouched |
+| --- | --- | --- | --- | --- |
+| `chb01` | 0.4 per hour | 1.8 per hour | 8.4 per hour | **27.8 per hour** |
+| `chb03` | 2.7 per hour | 0.5 per hour | 21.9 per hour | 3.0 per hour |
+
+What this says. The recipe carried over to a new person and caught both of
+their seizures where the fixed rule missed one. The first pulse came at 3 to
+4 s, not 1 to 2 s, and the careful alarm at 9 to 17 s. False alarms move a lot
+from one stretch of hours to the next: `chb01` was four times worse on the
+untouched hours and `chb03` five times better, so no single rate here should be
+read as the rate. Seven seizures in three patients is still a small test.
+
+Reproduce: `python3 tools/train_ml.py --patient chb05 --final`, then
+`--patient chb05 --twostage`, and `--patient chb01 --fresh --twostage`.
+
+Limits: three patients, seven kept-aside seizures, scalp EEG. The 10 s gap between
 early pulses was chosen after looking at the kept-aside hours (30 s left one
 `chb03` seizure waiting 12.6 s), so the two-stage rows are somewhat optimistic.
-Eight to twenty-two stray pulses an hour is too many for a real device; each is
+Up to 28 stray pulses an hour is too many for a real device; each is
 a single 1 mA, 100 ms burst that the guardian has already checked, and they
 count against the daily limit and the battery. Run `TETHER_DETECTOR=rule` to
 use the fixed rule instead.

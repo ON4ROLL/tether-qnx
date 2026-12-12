@@ -1,15 +1,16 @@
 #include "ml.h"
 #include "ml_weights_chb01.h"
 #include "ml_weights_chb03.h"
+#include "ml_weights_chb05.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 _Static_assert(ML_WARMUP <= DET_MAX_WARMUP && ML_PERSIST_chb01 <= DET_MAX_PERSIST &&
-               ML_PERSIST_chb03 <= DET_MAX_PERSIST,
+               ML_PERSIST_chb03 <= DET_MAX_PERSIST && ML_PERSIST_chb05 <= DET_MAX_PERSIST,
                "the guardian would trust this detector before it is ready");
 
-static const struct ml_model *const MODELS[] = { &ML_MODEL_chb01, &ML_MODEL_chb03 };
+static const struct ml_model *const MODELS[] = { &ML_MODEL_chb01, &ML_MODEL_chb03, &ML_MODEL_chb05 };
 
 #define BASE_TAU_S 120.0
 #define BASE_STEP  0.7        /* limits how fast a seizure can pull the baseline */

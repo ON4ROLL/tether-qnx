@@ -58,8 +58,10 @@ results table in the README.
 
 > "The guardian's slowest decision was about a millisecond, inside a hundred
 > and twenty-five millisecond budget. On hours of recordings kept aside from
-> training, the AI caught five out of five seizures across two patients, with
-> the first pulse between one and five seconds in. A false alarm costs one
+> training, the AI caught seven out of seven seizures across three patients,
+> with the first pulse between one and five seconds in. On the third patient,
+> tested once after everything was frozen, the fixed rules missed a seizure
+> and the AI did not. A false alarm costs one
 > small pulse, because the guardian holds back the rest until the seizure is
 > confirmed."
 
@@ -72,7 +74,8 @@ that number. It has ranged from 0.4 to 1.3 ms on the emulator.
 card with the repository link.
 
 > "This is a research demo, not a medical device. The stimulator is simulated,
-> the data is from two patients, and the timings come from an emulator. What
+> the data is from three patients, false alarms are still too frequent, and
+> the timings come from an emulator. What
 > Tether shows is the pattern: put the clever part in a box, and let a small,
 > simple guardian on QNX have the last word. Thank you."
 
