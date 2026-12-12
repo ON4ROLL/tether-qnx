@@ -10,8 +10,11 @@ trust inside someone's head. Tether is the part that makes it safe to try.
 - The detector, a small neural network, is treated as **untrusted**. It can only
   *ask* for stimulation.
 - A small **guardian** process checks every request against fixed limits in
-  under half a millisecond (on the QEMU guest) and writes each decision to a
+  about a millisecond or less (on the QEMU guest) and writes each decision to a
   tamper-evident log.
+- Detection is **fast and careful at once**. A fast alarm buys one small early
+  pulse, 1 to 5 seconds into a seizure. The full treatment follows only when a
+  slower, careful alarm agrees, so a false alarm costs a single pulse.
 - **QNX** keeps the two apart: separate processes, separate users, message
   passing, and priorities that put the guardian first.
 - When the detector crashes, freezes, floods or lies, the guardian stops
@@ -25,7 +28,7 @@ faults are contained one after another.
 QNX Global Hackathon 2026, Robotics & Medical. Video script:
 [docs/VIDEO_SCRIPT.md](docs/VIDEO_SCRIPT.md).
 
-> **Status, 12 December 2026.** All five processes build for QNX 8.0 and run on
+> **Status, 13 December 2026.** All five processes build for QNX 8.0 and run on
 > a QEMU x86_64 guest. On recordings kept aside from training, the learned
 > detector caught 5 of 5 seizures in two patients (see
 > [Small learned detector](#small-learned-detector)). All six injected faults
@@ -75,6 +78,7 @@ credentials on every write.
 | EEG freshness | 250 ms | REJECT |
 | Minimum gap between therapies | 2 s | REJECT |
 | Therapies per episode | 5 | REJECT |
+| Early therapy on the fast alarm alone, before the seizure is confirmed | 1 every 10 s | REJECT |
 | Therapies per 24 h | 1000 | REJECT |
 | Follow-up therapies on a low battery (20 % or less) | 3 per episode, down from 5 | REJECT |
 | Detector heartbeat deadline | 300 ms | fall back to backup detector |
@@ -116,6 +120,24 @@ holds that even at 0 %. The battery is simulated and scaled far down (one 1 mA
 burst costs 0.5 %) so that a demo can see it move. The guardian reads the level
 from a fuel-gauge file and believes it only when root owns it, so the detector
 cannot fake a low battery to cut therapy.
+
+### Two-stage detection
+
+Being quick and being sure pull against each other: an alarm that waits for
+2 s of steady evidence is rarely wrong and always late. So the detector raises
+two alarms and the guardian treats them differently.
+
+1. **Fast alarm.** Any single eighth of a second that scores above 0.5. The
+   detector sends a request without the `TREQ_CONFIRMED` flag, and the guardian
+   allows one early pulse, then no more unconfirmed ones for 10 s.
+2. **Careful alarm.** The model's score held above its threshold for 1 to 2 s.
+   Requests carry the flag and get the full course of up to 5 therapies. The
+   early pulse does not use up that budget.
+
+Both kinds pass every other rule: strength limits, the 2 s gap, fresh EEG, the
+daily limit. The flag is the untrusted detector's own word, so it is not a
+safety boundary. A detector that lies about it gets nothing it could not
+already get, which is the episode and daily limits.
 
 ### Sealed decision log (`common/seal.c`)
 
@@ -212,10 +234,31 @@ to 19, because the settings chosen on its training hours (alarm after 1 s above
 looked better on the training hours and worse on the kept-aside ones, so it was
 dropped.
 
-Limits: two patients, five kept-aside seizures, scalp EEG. Two or three false
-alarms an hour on `chb03` is too many for a real device, though each one costs
-only a small pulse and some battery, both of which the guardian caps. Run
-`TETHER_DETECTOR=rule` to use the fixed rule instead.
+**Time to the first pulse.** The tables above time the careful alarm. With
+[two-stage detection](#two-stage-detection) the first pulse comes sooner. Same
+kept-aside hours, same models, pulses replayed at real-time speed against the
+guardian's rules (`python3 tools/train_ml.py --patient chb01 --twostage`):
+
+| | First pulse after marked onset | Pulses outside any seizure |
+| --- | --- | --- |
+| `chb01`, careful alarm only | 3.2 s, 7.6 s | 1.2 per hour |
+| `chb01`, two-stage (**default**) | 1.1 s, 4.5 s | 8.4 per hour |
+| `chb03`, careful alarm only | 15.9 s, 5.2 s, 7.1 s | 7.7 per hour |
+| `chb03`, two-stage (**default**) | 1.1 s, 1.6 s, 2.9 s | 21.9 per hour |
+
+The full treatment still starts when the careful alarm fires, at the delays in
+the first table. Using the fast alarm for everything would give the same first
+pulses and waste 17.5 and 38.9 pulses an hour. Shorter than this the model does
+not go: on `chb01` its score takes about 3 s to rise on the slower of the two
+seizures, whatever the settings, and adding a 0.5 s window did not help.
+
+Limits: two patients, five kept-aside seizures, scalp EEG. The 10 s gap between
+early pulses was chosen after looking at the kept-aside hours (30 s left one
+`chb03` seizure waiting 12.6 s), so the two-stage rows are somewhat optimistic.
+Eight to twenty-two stray pulses an hour is too many for a real device; each is
+a single 1 mA, 100 ms burst that the guardian has already checked, and they
+count against the daily limit and the battery. Run `TETHER_DETECTOR=rule` to
+use the fixed rule instead.
 
 ## Evidence of QNX use
 

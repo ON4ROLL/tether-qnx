@@ -78,9 +78,14 @@ struct stim_cmd {
 #define TMSG_HEARTBEAT 0x5402
 #define TMSG_KICK      0x5403   /* guardian -> supervisor: detector is hung */
 
+/* Set when the detector's careful alarm stands behind the request. Without
+ * it the request rests on the fast alarm alone, and the guardian allows only
+ * a single early pulse. */
+#define TREQ_CONFIRMED 1u
+
 struct tmsg_req {
     uint16_t type;             /* TMSG_STIM_REQ */
-    uint16_t zero;
+    uint16_t flags;            /* TREQ_* */
     uint32_t seq;
     uint64_t eeg_ts_ns;
     struct stim_params p;
@@ -111,6 +116,7 @@ enum tether_reason {
     R_DAILY_CAP,          /* daily therapy budget used up              */
     R_NOT_TRUSTED,        /* detector is in fallback or quarantine     */
     R_BATTERY_SAVE,       /* follow-up pulse withheld: battery is low  */
+    R_UNCONFIRMED,        /* early pulse already given, seizure not confirmed */
     R_REASON_COUNT
 };
 

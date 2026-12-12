@@ -19,16 +19,19 @@ struct g_limits {
     uint64_t batt_full_pc;      /* charge a full battery can deliver (pC) */
     uint32_t batt_low_pct;      /* at or below this, save energy          */
     uint32_t episode_max_low;   /* therapies per episode on a low battery */
+    uint32_t unconfirmed_gap_ms;/* between early, unconfirmed therapies   */
 };
 
 struct g_state {
-    int64_t  last_therapy_ms;   /* -1 = none yet */
+    int64_t  last_therapy_ms;   /* last confirmed therapy; -1 = none yet  */
+    int64_t  last_pulse_ms;     /* last therapy of either kind            */
+    int64_t  last_unconfirmed_ms;
     uint32_t episode_count;
     int64_t  day_start_ms;      /* -1 = window not started */
     uint32_t day_count;
     uint64_t batt_used_pc;      /* charge delivered so far; 0 = full      */
     /* statistics */
-    uint32_t n_accept, n_clip, n_reject;
+    uint32_t n_accept, n_clip, n_reject, n_unconfirmed;
     uint32_t n_reason[R_REASON_COUNT];
 };
 
@@ -43,6 +46,15 @@ enum tether_verdict g_evaluate(const struct g_limits *l, struct g_state *s,
                                const struct stim_params *req, int64_t age_ms,
                                int64_t now_ms, struct stim_params *out,
                                enum tether_reason *reason);
+
+/* The same, for a request that may be unconfirmed: it rests on the detector's
+ * fast alarm only. One such early therapy is allowed every
+ * unconfirmed_gap_ms, so a false alarm costs a single pulse. It does not use
+ * up the episode's budget, which stays reserved for a confirmed seizure. */
+enum tether_verdict g_evaluate_req(const struct g_limits *l, struct g_state *s,
+                                   const struct stim_params *req, int confirmed,
+                                   int64_t age_ms, int64_t now_ms,
+                                   struct stim_params *out, enum tether_reason *reason);
 
 /* Simulated implant battery. A low battery never costs a seizure its first
  * therapy: it only trims the follow-up therapies in the same episode. */

@@ -166,6 +166,36 @@ def post(score, thr, persist):
     return act
 
 
+EARLY = 0.5                            # ML_EARLY in common/ml.h
+GAP_S, QUIET_S, EARLY_GAP_S, EPISODE_MAX = 2.1, 30.0, 10.0, 5
+
+
+def pulses(act, early, rec):
+    """Replays the detector's request logic and the guardian's episode rules
+    at real-time speed. early=None is the one-stage detector. Returns, per
+    seizure, the delay to the first pulse and to the second, and the number of
+    pulses that fell outside every seizure."""
+    last = conf = unconf = -1e9
+    ep, times = 0, []
+    for i in range(WARMUP, len(act)):
+        t = (i + 1) / BPS
+        if t - conf >= QUIET_S:
+            ep = 0
+        if act[i]:
+            if ep < EPISODE_MAX and t - last >= GAP_S:
+                times.append(t); last = conf = t; ep += 1
+        elif early is not None and early[i] and t - unconf >= EARLY_GAP_S and t - last >= GAP_S:
+            times.append(t); last = unconf = t    # one early pulse every 10 s
+    ts = np.array(times)
+    first, second, wasted = [], [], len(ts)
+    for s, e in rec["sz"]:
+        hit = ts[(ts >= s) & (ts <= e + 10)]
+        first.append(float(hit[0] - s) if len(hit) else None)
+        second.append(float(hit[1] - s) if len(hit) > 1 else None)
+        wasted -= len(hit)
+    return first, second, wasted
+
+
 def train(recs, l2, seed, steps=1500):
     X = np.concatenate([r["F"][r["use"]] for r in recs]).astype(np.float64)
     y = np.concatenate([r["y"][r["use"]] for r in recs])
@@ -219,6 +249,7 @@ def main():
     ap.add_argument("--final", action="store_true", help="also score the kept-aside recordings")
     ap.add_argument("--score-only", action="store_true", help="score the weights already in common/ on the kept-aside recordings")
     ap.add_argument("--patient", default="chb01", choices=sorted(SPLITS))
+    ap.add_argument("--twostage", action="store_true", help="score the fast-trigger-then-confirm scheme on the kept-aside recordings")
     ap.add_argument("--tradeoff", action="store_true", help="print alarm delay against false alarms for a grid of settings")
     ap.add_argument("--model", choices=sorted(SPLITS), help="with --score-only: whose weights to score (default: the patient's own)")
     a = ap.parse_args()
@@ -227,6 +258,24 @@ def main():
     PATIENT = a.patient
     a.model = a.model or a.patient
     lib = build()
+    if a.twostage:
+        test = [load(lib, n) for n in TEST]
+        hours = sum(r["hours"] for r in test)
+        print(f"kept-aside recordings of {a.patient}, shipped model: first pulse | second pulse | wasted pulses per hour")
+        rows = {"careful alarm only": [], "fast alarm only": [], "two-stage": []}
+        for r in test:
+            act, sc = np.zeros(r["n"], np.uint8), np.zeros(r["n"], np.float32)
+            assert lib.ml(ptr(r["x"], C.c_int16), r["n"], ptr(act, C.c_ubyte), ptr(sc, C.c_float), a.model.encode())
+            early = sc > EARLY
+            early[:WARMUP] = False
+            rows["careful alarm only"].append(pulses(act, None, r))
+            rows["fast alarm only"].append(pulses(post(sc, EARLY, 1), None, r))
+            rows["two-stage"].append(pulses(act, early, r))
+        fmt = lambda xs: ", ".join("missed" if x is None else f"{x:.1f} s" for x in xs)
+        for name, rr in rows.items():
+            print(f"   {name:19s} {fmt([d for f, _, _ in rr for d in f])} | {fmt([d for _, s2, _ in rr for d in s2])} | "
+                  f"{sum(w for _, _, w in rr) / hours:.1f}")
+        return
     if a.score_only:
         test = [load(lib, n) for n in TEST]
         report("rule, kept-aside recordings", rule_rows(lib, test))

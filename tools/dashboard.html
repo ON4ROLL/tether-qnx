@@ -252,7 +252,7 @@ const FAULTS = [["crash","Crash it","The program dies"],["hang","Freeze it","It 
   ["stale","Use old data","2 seconds out of date"],["rogue","Bypass the guardian","Go straight to the stimulator"]];
 const REASON = { clip_amplitude:"current too high", clip_charge:"too much charge", clip_duration:"burst too long",
   bad_params:"invalid settings", stale_eeg:"brain data too old", min_gap:"too soon after the last pulse",
-  episode_cap:"limit for this episode reached", battery_save:"battery low, so follow-up pulses are trimmed", daily_cap:"daily limit reached", not_trusted:"detector not trusted right now" };
+  episode_cap:"limit for this episode reached", battery_save:"battery low, so follow-up pulses are trimmed", unconfirmed:"seizure not confirmed, and an early pulse was just given", daily_cap:"daily limit reached", not_trusted:"detector not trusted right now" };
 const UNSEEN = ["chb01_21", "chb01_26", "chb03_34", "chb03_35", "chb03_36"];   // kept aside in tools/train_ml.py
 const WINDOW = 30, BLOCK = 0.125;          // seconds of EEG shown, seconds per block
 let S, dirty = true, hoverX = null;
@@ -332,7 +332,7 @@ function handle(m) {
     break;
   case "detector_start": say("info", m.kind === "ml" ? "Detector started: small AI model trained on patient " + m.model : "Detector started: fixed rules", at); break;
   case "detector_new": S.det = "warm"; S.alarm.detector = 0; if (!S.mode) S.mode = "fallback"; say("info", "New detector connected. It must warm up before it is trusted", at); break;
-  case "detect": S.alarm.detector = m.active; if (m.active) flash("warn", "Seizure detected", "The detector is asking the guardian for stimulation.", 2500, 1); span("detector", m.active, at); say("info", m.active ? "Detector sees a seizure" : "Detector: seizure pattern over", at); break;
+  case "detect": S.alarm.detector = m.active; if (m.active) flash("warn", "Seizure detected", "The detector is asking the guardian for stimulation.", 2500, 1); span("detector", m.active, at); say("info", m.active ? "Detector confirms a seizure: full treatment allowed" : "Detector: seizure pattern over", at); break;
   case "backup_detect": S.alarm.backup = m.active; span("backup", m.active, at); if (m.active) say("info", "Backup sees a seizure", at); break;
   case "pulse": S.n++; S.lastPulse = performance.now(); if (m.source === "backup") S.nb++; S.pulses.push({ at, source:m.source });
     flash("good", "Pulse allowed: " + (m.amp_ua/1000) + " mA", "Asked for by the " + m.source + ", checked by the guardian.", 1600, 0);
@@ -346,6 +346,7 @@ function handle(m) {
     if (m.low) flash("warn", "Battery low", "The first pulse for every seizure is still allowed. Follow-up pulses drop from 5 to 3.", 4500, 2);
     say(m.low ? "bad" : "info", m.low ? "Battery low (" + Math.round(m.batt/10) + "%): follow-up pulses trimmed, first pulse always allowed" : "Battery set to " + Math.round(m.batt/10) + "%", at); break;
   case "verdict":
+    if (m.conf === 0 && m.verdict !== "REJECT") { flash("warn", "Early pulse on the fast alarm", "One small pulse now. More only if the careful check confirms a seizure.", 2500, 1); say("info", "Fast alarm: one early pulse allowed, not confirmed yet", at); }
     if (m.batt !== undefined) { S.batt = m.batt; S.day = m.day; S.dayMax = m.day_max; }
     if (m.decide_us !== undefined) S.slow = Math.max(S.slow, m.decide_us);
     if (m.verdict === "REJECT") { S.blocked++;
@@ -474,7 +475,8 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 async function until(test, ms) { const t = performance.now(); while (demo.on && !test() && performance.now() - t < ms) await pause(100); }
 async function runDemo() {
   const steps = [
-    ["A real seizure the model has never seen", async () => { await until(() => S.n >= 1, 40000); await until(() => !S.alarm.detector && !S.alarm.backup, 20000); await pause(1500); }],
+    ["A real seizure the model has never seen", async () => { await until(() => S.n >= 1, 40000); demo.cap += ". One early pulse, then full treatment once confirmed";
+      await until(() => S.alarm.detector, 8000); await until(() => !S.alarm.detector && !S.alarm.backup, 20000); await pause(1500); }],
     ["The detector tries to go around the guardian", async () => { await post("/fault", { kind:"rogue" }); await pause(5000); }],
     ["The detector uses out-of-date brain data", async () => { await post("/fault", { kind:"stale" }); await pause(4500); }],
     ["The detector crashes", async () => { await post("/fault", { kind:"crash" }); await until(() => S.mode !== "normal", 5000); await until(() => S.mode === "normal", 25000); await pause(2500); }],

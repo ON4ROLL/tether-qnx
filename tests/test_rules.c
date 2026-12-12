@@ -96,6 +96,54 @@ static void test_seal(void)
     CHECK(strcmp(b, c) != 0);                             /* so does a missing line before it */
 }
 
+/* The fast alarm buys one early therapy at a time; the full course needs
+ * the careful alarm. */
+static void test_unconfirmed(void)
+{
+    struct g_limits l; struct g_state s; struct stim_params out; enum tether_reason r;
+    int64_t t = 0; uint32_t i;
+    g_limits_default(&l); g_state_init(&s);
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t, &out, &r) == V_ACCEPT);   /* early pulse */
+    CHECK(s.n_unconfirmed == 1 && s.episode_count == 0 && s.day_count == 1);
+    t += l.min_gap_ms;
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t, &out, &r) == V_REJECT && r == R_UNCONFIRMED);
+    CHECK(s.day_count == 1);
+    /* Confirmation arrives: the whole episode budget is still there. */
+    for (i = 0; i < l.episode_max; i++) {
+        CHECK(g_evaluate_req(&l, &s, &GOOD, 1, 0, t, &out, &r) == V_ACCEPT);
+        t += l.min_gap_ms;
+    }
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 1, 0, t, &out, &r) == V_REJECT && r == R_EPISODE_CAP);
+    /* Early pulses respect the gap after any pulse, and their own longer gap. */
+    g_state_init(&s); t = 0;
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 1, 0, t, &out, &r) == V_ACCEPT);
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t + l.min_gap_ms - 1, &out, &r) == V_REJECT && r == R_MIN_GAP);
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t + l.min_gap_ms, &out, &r) == V_ACCEPT);
+    t += l.min_gap_ms;
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t + l.unconfirmed_gap_ms - 1, &out, &r) == V_REJECT && r == R_UNCONFIRMED);
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t + l.unconfirmed_gap_ms, &out, &r) == V_ACCEPT);
+    /* A stream of early pulses never keeps a finished episode from ending. */
+    g_state_init(&s); t = 0;
+    for (i = 0; i < l.episode_max; i++) {
+        CHECK(g_evaluate_req(&l, &s, &GOOD, 1, 0, t, &out, &r) != V_REJECT);
+        t += l.min_gap_ms;
+    }
+    for (i = 0; i < 3; i++) {
+        t += l.unconfirmed_gap_ms;
+        CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t, &out, &r) == V_ACCEPT);
+    }
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 1, 0, t + l.min_gap_ms, &out, &r) == V_ACCEPT);
+    /* Early pulses count against the day and are held to the same strength limits. */
+    g_state_init(&s); s.day_start_ms = 0; s.day_count = l.day_max;
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, 1000, &out, &r) == V_REJECT && r == R_DAILY_CAP);
+    g_state_init(&s);
+    { struct stim_params p = GOOD; p.amp_ua = l.amp_max_ua * 10;
+      CHECK(g_evaluate_req(&l, &s, &p, 0, 0, 0, &out, &r) == V_CLIP && g_params_safe(&l, &out)); }
+    /* On a low battery the early pulse is still allowed. */
+    g_state_init(&s); g_battery_set(&l, &s, 5);
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, 0, &out, &r) == V_ACCEPT);
+}
+
 /* A low battery trims follow-up therapies and never the first one. */
 static void test_battery(void)
 {
@@ -264,6 +312,7 @@ int main(void)
     test_bad_and_stale();
     test_episode_and_day();
     test_battery();
+    test_unconfirmed();
     test_seal();
     test_fuzz();
     test_detector();

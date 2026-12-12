@@ -21,12 +21,15 @@ void g_limits_default(struct g_limits *l)
     l->batt_full_pc     = 1280000000ull;
     l->batt_low_pct     = 20;
     l->episode_max_low  = 3;
+    l->unconfirmed_gap_ms = 10000;
 }
 
 void g_state_init(struct g_state *s)
 {
     memset(s, 0, sizeof *s);
     s->last_therapy_ms = -1;
+    s->last_pulse_ms = -1;
+    s->last_unconfirmed_ms = -1;
     s->day_start_ms = -1;
 }
 
@@ -71,6 +74,14 @@ enum tether_verdict g_evaluate(const struct g_limits *l, struct g_state *s,
                                int64_t now_ms, struct stim_params *out,
                                enum tether_reason *reason)
 {
+    return g_evaluate_req(l, s, req, 1, age_ms, now_ms, out, reason);
+}
+
+enum tether_verdict g_evaluate_req(const struct g_limits *l, struct g_state *s,
+                                   const struct stim_params *req, int confirmed,
+                                   int64_t age_ms, int64_t now_ms,
+                                   struct stim_params *out, enum tether_reason *reason)
+{
     struct stim_params p = *req;
     enum tether_reason clip = R_NONE;
 
@@ -88,19 +99,25 @@ enum tether_verdict g_evaluate(const struct g_limits *l, struct g_state *s,
         return reject(s, R_STALE, reason);
 
     /* 3. Rate limits. */
-    if (s->last_therapy_ms >= 0) {
-        int64_t since = now_ms - s->last_therapy_ms;
-        if (since >= (int64_t)l->episode_reset_ms)
-            s->episode_count = 0;
-        if (since < (int64_t)l->min_gap_ms)
-            return reject(s, R_MIN_GAP, reason);
+    if (s->last_therapy_ms >= 0 &&
+        now_ms - s->last_therapy_ms >= (int64_t)l->episode_reset_ms)
+        s->episode_count = 0;
+    if (s->last_pulse_ms >= 0 && now_ms - s->last_pulse_ms < (int64_t)l->min_gap_ms)
+        return reject(s, R_MIN_GAP, reason);
+    if (!confirmed) {
+        /* The fast alarm alone buys one early therapy, then nothing more
+         * until the careful alarm agrees or the gap has passed. */
+        if (s->last_unconfirmed_ms >= 0 &&
+            now_ms - s->last_unconfirmed_ms < (int64_t)l->unconfirmed_gap_ms)
+            return reject(s, R_UNCONFIRMED, reason);
+    } else {
+        if (s->episode_count >= l->episode_max)
+            return reject(s, R_EPISODE_CAP, reason);
+        /* A low battery trims follow-ups only. episode_count is 0 for the first
+         * therapy of a seizure, so that one is never withheld here. */
+        if (s->episode_count > 0 && s->episode_count >= l->episode_max_low && g_battery_low(l, s))
+            return reject(s, R_BATTERY_SAVE, reason);
     }
-    if (s->episode_count >= l->episode_max)
-        return reject(s, R_EPISODE_CAP, reason);
-    /* A low battery trims follow-ups only. episode_count is 0 for the first
-     * therapy of a seizure, so that one is never withheld here. */
-    if (s->episode_count > 0 && s->episode_count >= l->episode_max_low && g_battery_low(l, s))
-        return reject(s, R_BATTERY_SAVE, reason);
     if (s->day_start_ms < 0 || now_ms - s->day_start_ms >= DAY_MS) {
         s->day_start_ms = now_ms;
         s->day_count = 0;
@@ -125,8 +142,14 @@ enum tether_verdict g_evaluate(const struct g_limits *l, struct g_state *s,
     }
 
     /* 5. Commit. */
-    s->last_therapy_ms = now_ms;
-    s->episode_count++;
+    s->last_pulse_ms = now_ms;
+    if (confirmed) {
+        s->last_therapy_ms = now_ms;
+        s->episode_count++;
+    } else {
+        s->last_unconfirmed_ms = now_ms;
+        s->n_unconfirmed++;
+    }
     s->day_count++;
     {   /* two phases per pulse, freq * dur pulses per burst */
         uint64_t pulses = (uint64_t)p.freq_hz * p.dur_ms / 1000;
@@ -156,7 +179,7 @@ const char *tether_reason_str(uint32_t r)
 {
     static const char *const names[R_REASON_COUNT] = {
         "ok", "clip_amplitude", "clip_charge", "clip_duration", "bad_params",
-        "stale_eeg", "min_gap", "episode_cap", "daily_cap", "not_trusted", "battery_save",
+        "stale_eeg", "min_gap", "episode_cap", "daily_cap", "not_trusted", "battery_save", "unconfirmed",
     };
     return r < R_REASON_COUNT ? names[r] : "?";
 }

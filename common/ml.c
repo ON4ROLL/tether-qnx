@@ -108,8 +108,9 @@ static float net(const struct ml_model *w, const float *x)
 
 int ml_push(struct ml_state *m, const struct eeg_block *b)
 {
-    if (!ml_features(m, b)) { m->score = 0.0f; return 0; }
+    if (!ml_features(m, b)) { m->score = 0.0f; m->early = 0; return 0; }
     m->score = net(m->model, m->feat);
+    m->early = m->score > ML_EARLY;
     if (m->score > m->model->threshold) { m->above++; m->below = 0; }
     else                                { m->below++; m->above = 0; }
     if (!m->active && m->above >= m->model->persist) m->active = 1;

@@ -19,6 +19,9 @@
 #define ML_SHORT   16
 #define ML_WARMUP  80                         /* same as the rule: 10 s   */
 #define ML_HIDDEN  8
+/* The fast alarm fires on any single block scoring above this. It is quick
+ * and often wrong, so the guardian lets it buy one early pulse and no more. */
+#define ML_EARLY   0.5f
 
 struct ml_model {
     const char *name;                         /* the patient it was trained on */
@@ -39,6 +42,7 @@ struct ml_state {
     float   feat[ML_FEATS];
     float   score;                            /* 0..1, latest block */
     int     above, below, active;
+    int     early;                            /* fast alarm: this block's score alone */
 };
 
 /* Starts with the first model. ml_select() switches to the one trained on the
@@ -47,7 +51,8 @@ void ml_init(struct ml_state *m);
 int  ml_select(struct ml_state *m, const char *patient);
 /* Update feat[]. Returns 1 once warmed up, 0 before. */
 int  ml_features(struct ml_state *m, const struct eeg_block *b);
-/* Feed one block. Returns 1 while a seizure event is active. */
+/* Feed one block. Returns 1 while a seizure event is active (the careful
+ * alarm) and sets early. */
 int  ml_push(struct ml_state *m, const struct eeg_block *b);
 
 #endif

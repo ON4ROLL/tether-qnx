@@ -42,7 +42,7 @@ caption appears.
 | Demo clock | Caption on screen | Say |
 | --- | --- | --- |
 | 0 s | Demo: starting | "This is real brain data from a real patient, running live on QNX. The AI has never seen this recording." |
-| about 14 s | Step 1, the seizure | "There is the seizure. The AI spots it in about three seconds, asks for a pulse, and the guardian allows five and no more." |
+| about 14 s | Step 1, the seizure | "There is the seizure. A fast alarm gives one small pulse about a second in. Two seconds later the careful check confirms it, and the guardian allows the full treatment: five pulses and no more." |
 | about 29 s | Step 2, go around the guardian | "Now we break the AI on purpose. It tries to reach the stimulator directly. QNX says permission denied." |
 | about 35 s | Step 3, out-of-date data | "It uses old brain data. Refused." |
 | about 39 s | Step 4, crash | "It crashes. A simple backup takes over at once, and the AI has to earn trust back." |
@@ -56,12 +56,15 @@ caption appears.
 **Screen:** stay on the Live page with the numbers in the banner, then show the
 results table in the README.
 
-> "The guardian's slowest decision was under half a millisecond, inside a
-> hundred and twenty-five millisecond budget. On hours of recordings kept aside
-> from training, the AI caught five out of five seizures across two patients.
-> For the first patient it raised three false alarms where the fixed rules
-> raised a hundred and fifty. And when it is wrong, the guardian caps the
-> cost."
+> "The guardian's slowest decision was about a millisecond, inside a hundred
+> and twenty-five millisecond budget. On hours of recordings kept aside from
+> training, the AI caught five out of five seizures across two patients, with
+> the first pulse between one and five seconds in. A false alarm costs one
+> small pulse, because the guardian holds back the rest until the seizure is
+> confirmed."
+
+Read the slowest decision off the banner on the day ("Worst decision") and say
+that number. It has ranged from 0.4 to 1.3 ms on the emulator.
 
 ## 2:40 to 3:00. Honest limits and close
 

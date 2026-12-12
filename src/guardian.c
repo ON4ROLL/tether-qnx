@@ -160,7 +160,7 @@ static void set_mode(enum mode m, const char *why)
 
 /* Check one request and, if allowed, command the stimulator.
  * Call with mu held. t0 is when the request arrived. */
-static void decide(const struct stim_params *req, uint64_t eeg_ts_ns, int source,
+static void decide(const struct stim_params *req, uint64_t eeg_ts_ns, int source, int confirmed,
                    uint64_t t0, struct tmsg_reply *rep)
 {
     enum tether_reason reason = R_NONE;
@@ -169,7 +169,7 @@ static void decide(const struct stim_params *req, uint64_t eeg_ts_ns, int source
     uint64_t now = now_ns(), t1;
     int64_t age_ms = eeg_ts_ns <= now ? (int64_t)((now - eeg_ts_ns) / 1000000u) : -1;
 
-    v = g_evaluate(&lim, &st, req, age_ms, (int64_t)(now / 1000000u), &out, &reason);
+    v = g_evaluate_req(&lim, &st, req, confirmed, age_ms, (int64_t)(now / 1000000u), &out, &reason);
     if (v != V_REJECT) {
         struct stim_cmd cmd;
         cmd.magic = STIM_MAGIC;
@@ -184,16 +184,16 @@ static void decide(const struct stim_params *req, uint64_t eeg_ts_ns, int source
     rep->verdict = v;
     rep->reason = reason;
     rep->granted = out;
-    log_event("\"ev\":\"decision\",\"src\":\"%s\",\"verdict\":\"%s\",\"reason\":\"%s\","
+    log_event("\"ev\":\"decision\",\"src\":\"%s\",\"conf\":%d,\"verdict\":\"%s\",\"reason\":\"%s\","
               "\"asked\":[%u,%u,%u,%u],\"gave\":[%u,%u,%u,%u],\"batt\":%u",
-              source == STIM_SRC_BACKUP ? "backup" : "detector", tether_verdict_str(v),
+              source == STIM_SRC_BACKUP ? "backup" : "detector", confirmed, tether_verdict_str(v),
               tether_reason_str(reason), req->amp_ua, req->pw_us, req->freq_hz, req->dur_ms,
               out.amp_ua, out.pw_us, out.freq_hz, out.dur_ms, g_battery_permille(&lim, &st));
-    telem(1, "\"ev\":\"verdict\",\"source\":\"%s\",\"verdict\":\"%s\",\"reason\":\"%s\","
+    telem(1, "\"ev\":\"verdict\",\"source\":\"%s\",\"conf\":%d,\"verdict\":\"%s\",\"reason\":\"%s\","
              "\"req_amp_ua\":%u,\"amp_ua\":%u,\"pw_us\":%u,\"dur_ms\":%u,"
              "\"eeg_age_ms\":%lld,\"decide_us\":%llu,\"worst_decide_us\":%llu,"
              "\"batt\":%u,\"day\":%u,\"day_max\":%u",
-          source == STIM_SRC_BACKUP ? "backup" : "detector",
+          source == STIM_SRC_BACKUP ? "backup" : "detector", confirmed,
           tether_verdict_str(v), tether_reason_str(reason),
           req->amp_ua, out.amp_ua, out.pw_us, out.dur_ms, (long long)age_ms,
           (unsigned long long)((t1 - t0) / 1000u),
@@ -256,7 +256,7 @@ static void on_request(rcvid_t rcvid, const struct tmsg_req *rq, uint64_t t0)
                   "\"asked\":[%u,%u,%u,%u],\"gave\":[0,0,0,0],\"batt\":%u",
                   rq->p.amp_ua, rq->p.pw_us, rq->p.freq_hz, rq->p.dur_ms, g_battery_permille(&lim, &st));
     } else {
-        decide(&rq->p, rq->eeg_ts_ns, STIM_SRC_DETECTOR, t0, &rep);
+        decide(&rq->p, rq->eeg_ts_ns, STIM_SRC_DETECTOR, (rq->flags & TREQ_CONFIRMED) != 0, t0, &rep);
         if (rep.verdict != V_ACCEPT) strike((int64_t)(t0 / 1000000u));
     }
     pthread_mutex_unlock(&mu);
@@ -363,9 +363,9 @@ static void *backup_thread(void *arg)
         pthread_mutex_lock(&mu);
         if (mode != M_NORMAL && !capped) {
             int64_t now = now_ms();
-            if (st.last_therapy_ms < 0 || now - st.last_therapy_ms >= (int64_t)lim.min_gap_ms) {
+            if (st.last_pulse_ms < 0 || now - st.last_pulse_ms >= (int64_t)lim.min_gap_ms) {
                 struct tmsg_reply rep;
-                decide(&BACKUP_PARAMS, b.ts_ns, STIM_SRC_BACKUP, now_ns(), &rep);
+                decide(&BACKUP_PARAMS, b.ts_ns, STIM_SRC_BACKUP, 1, now_ns(), &rep);
                 if (rep.verdict == V_REJECT) capped = 1;   /* budget used: stay quiet */
             }
         }
