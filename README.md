@@ -154,7 +154,7 @@ latencies from these runs are not reported.
 `common/ml.c` is a network with one hidden layer of 8 units (337 weights) over
 40 inputs: band power in four bands and line length, per channel, each relative
 to its own slow baseline. It is plain C with no libraries. `tools/train_ml.py`
-trains it with numpy in under a minute on a laptop processor and writes
+trains it with numpy in a few minutes on a laptop processor and writes
 `common/ml_weights.h`. The trainer computes its inputs with the same C file, so
 what is trained is what runs.
 
