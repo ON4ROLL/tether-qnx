@@ -74,7 +74,7 @@ static void set_mode(enum mode m, const char *why)
 static void decide(const struct stim_params *req, uint64_t eeg_ts_ns, int source,
                    uint64_t t0, struct tmsg_reply *rep)
 {
-    enum tether_reason reason = R_OK;
+    enum tether_reason reason = R_NONE;
     enum tether_verdict v;
     struct stim_params out;
     uint64_t now = now_ns(), t1;

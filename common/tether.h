@@ -94,7 +94,7 @@ struct tmsg_kick {
 enum tether_verdict { V_ACCEPT = 0, V_CLIP = 1, V_REJECT = 2 };
 
 enum tether_reason {
-    R_OK = 0,
+    R_NONE = 0,
     R_CLIP_AMPLITUDE,     /* amplitude reduced to the limit            */
     R_CLIP_CHARGE,        /* pulse width reduced to meet charge limit  */
     R_CLIP_DURATION,      /* burst shortened to the limit              */

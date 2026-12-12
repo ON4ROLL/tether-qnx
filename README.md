@@ -12,9 +12,10 @@ detector.
 
 QNX Global Hackathon 2026, Robotics & Medical.
 
-> **Status: work in progress.** The safety rules and detector logic are unit-tested
-> on a Linux host. The QNX processes are written but have **not yet been built or
-> run on a QNX target**. This note will be replaced by measured results.
+> **Status: work in progress.** All five processes build for QNX 8.0 and run on
+> a QEMU x86_64 guest. All six injected faults were exercised once on
+> 12 December 2026 with a **synthetic** recording. Runs on real EEG and a repeated
+> fault campaign with timing statistics are still to come.
 
 ## What is real and what is simulated
 
@@ -80,11 +81,13 @@ python3 tools/prep_chbmit.py --patient chb01 --count 5
 source ~/qnx800/qnxsdp-env.sh
 make
 
-# 4. Copy to the QNX guest and start (guest SSH forwarded to host port 2222)
+# 4. Build and boot the QNX guest (no root or bridge needed), then deploy
+./scripts/vm.sh build             # once
+./scripts/vm.sh start && ./scripts/vm.sh wait
 ./scripts/deploy.sh
-ssh -p 2222 root@localhost /data/tether/run.sh /data/tether/data/chb01_03.teeg
+./scripts/vm.sh ssh /data/tether/run.sh /data/tether/data/synth.teeg
 
-# 5. Inject faults from a second shell on the guest
+# 5. Inject faults from a second shell on the guest (./scripts/vm.sh ssh)
 /data/tether/faultctl crash       # also: hang, flood, overdrive, stale, rogue
 cat /dev/stim                     # pulse log summary
 ```

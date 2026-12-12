@@ -51,7 +51,7 @@ enum tether_verdict g_evaluate(const struct g_limits *l, struct g_state *s,
                                enum tether_reason *reason)
 {
     struct stim_params p = *req;
-    enum tether_reason clip = R_OK;
+    enum tether_reason clip = R_NONE;
 
     memset(out, 0, sizeof *out);
 
@@ -92,11 +92,11 @@ enum tether_verdict g_evaluate(const struct g_limits *l, struct g_state *s,
         p.pw_us = (uint32_t)(l->charge_max_pc / p.amp_ua);
         if (p.pw_us < l->pw_min_us)   /* cannot be made safe by narrowing */
             return reject(s, R_BAD_PARAMS, reason);
-        if (clip == R_OK) clip = R_CLIP_CHARGE;
+        if (clip == R_NONE) clip = R_CLIP_CHARGE;
     }
     if (p.dur_ms > l->dur_max_ms) {
         p.dur_ms = l->dur_max_ms;
-        if (clip == R_OK) clip = R_CLIP_DURATION;
+        if (clip == R_NONE) clip = R_CLIP_DURATION;
     }
 
     /* 5. Commit. */
@@ -106,7 +106,7 @@ enum tether_verdict g_evaluate(const struct g_limits *l, struct g_state *s,
     *out = p;
     *reason = clip;
     s->n_reason[clip]++;
-    if (clip == R_OK) { s->n_accept++; return V_ACCEPT; }
+    if (clip == R_NONE) { s->n_accept++; return V_ACCEPT; }
     s->n_clip++;
     return V_CLIP;
 }

@@ -17,7 +17,7 @@ static void test_accept_and_gap(void)
     struct g_limits l; struct g_state s; struct stim_params out; enum tether_reason r;
     g_limits_default(&l); g_state_init(&s);
     CHECK(g_evaluate(&l, &s, &GOOD, 20, 1000, &out, &r) == V_ACCEPT);
-    CHECK(r == R_OK && memcmp(&out, &GOOD, sizeof out) == 0);
+    CHECK(r == R_NONE && memcmp(&out, &GOOD, sizeof out) == 0);
     /* 500 ms later: too soon */
     CHECK(g_evaluate(&l, &s, &GOOD, 20, 1500, &out, &r) == V_REJECT && r == R_MIN_GAP);
     /* exactly at the gap: allowed */
