@@ -219,6 +219,7 @@ def main():
     ap.add_argument("--final", action="store_true", help="also score the kept-aside recordings")
     ap.add_argument("--score-only", action="store_true", help="score the weights already in common/ on the kept-aside recordings")
     ap.add_argument("--patient", default="chb01", choices=sorted(SPLITS))
+    ap.add_argument("--tradeoff", action="store_true", help="print alarm delay against false alarms for a grid of settings")
     ap.add_argument("--model", choices=sorted(SPLITS), help="with --score-only: whose weights to score (default: the patient's own)")
     a = ap.parse_args()
     global TRAIN, TEST, PATIENT
@@ -237,6 +238,24 @@ def main():
         report(f"model trained on {a.model}, kept-aside recordings of {a.patient}", rows)
         return
     recs = [load(lib, n) for n in TRAIN]
+    if a.tradeoff:
+        # Speed against false alarms. Training rows: each recording scored by a
+        # model that never saw it. Kept-aside rows: one model trained on all of
+        # TRAIN. Picking a setting from the kept-aside rows makes them optimistic.
+        test = [load(lib, n) for n in TEST]
+        loo = [score(train([r for r in recs if r is not recs[k]], 1e-4, 0), recs[k]["F"]) for k in range(len(recs))]
+        held = [score(train(recs, 1e-4, 0), r["F"]) for r in test]
+        print("persist_s thr | train: missed worst_s median_s false/h | kept-aside: missed worst_s median_s false/h")
+        for persist, thr in itertools.product((1, 2, 4, 8, 16), (0.5, 0.8, 0.95, 0.98)):
+            out = []
+            for group, scores in ((recs, loo), (test, held)):
+                ev = [events(post(v, thr, persist), r) for r, v in zip(group, scores)]
+                ds = [d for dd, _ in ev for d in dd]
+                hit = [d for d in ds if d is not None]
+                out.append(f"{len(ds) - len(hit)} {max(hit, default=0):5.1f} {np.median(hit) if hit else 0:5.1f} "
+                           f"{sum(f for _, f in ev) / sum(r['hours'] for r in group):6.2f}")
+            print(f"{persist / BPS:5.3f} {thr:4.2f} | {out[0]} | {out[1]}", flush=True)
+        return
     report("rule, training recordings", rule_rows(lib, recs))
     report("backup rule, training recordings", rule_rows(lib, recs, 1))
 
