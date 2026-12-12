@@ -13,7 +13,11 @@ Protocol, fixed before any model was trained:
 
 Needs numpy and a C compiler.
 
-usage: train_ml.py [--final] [--score-only]
+The weights in the repository are the chb01 ones. --patient trains the same
+recipe on another patient and overwrites common/ml_weights.h, so restore it
+(git checkout common/ml_weights.h) unless you mean to ship that model.
+
+usage: train_ml.py [--patient chb01] [--final] [--score-only]
 """
 import argparse
 import ctypes as C
@@ -28,11 +32,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from prep_chbmit import parse_summary, read_edf
 
-# Seizure recordings, then seizure-free hours. TEST is later in time than TRAIN.
-TRAIN = ["chb01_03", "chb01_04", "chb01_15", "chb01_16", "chb01_18",
-         "chb01_01", "chb01_02", "chb01_05", "chb01_06", "chb01_07", "chb01_08", "chb01_09", "chb01_10"]
-TEST = ["chb01_21", "chb01_26",
-        "chb01_22", "chb01_23", "chb01_24", "chb01_25", "chb01_27", "chb01_29"]
+# Per patient: (TRAIN, TEST). Seizure recordings first, then seizure-free
+# hours. TEST is later in time than TRAIN.
+SPLITS = {
+    "chb01": (["chb01_03", "chb01_04", "chb01_15", "chb01_16", "chb01_18",
+               "chb01_01", "chb01_02", "chb01_05", "chb01_06", "chb01_07", "chb01_08", "chb01_09", "chb01_10"],
+              ["chb01_21", "chb01_26",
+               "chb01_22", "chb01_23", "chb01_24", "chb01_25", "chb01_27", "chb01_29"]),
+    "chb03": (["chb03_01", "chb03_02", "chb03_03", "chb03_04",
+               "chb03_05", "chb03_06", "chb03_07", "chb03_08", "chb03_09", "chb03_10"],
+              ["chb03_34", "chb03_35", "chb03_36",
+               "chb03_30", "chb03_31", "chb03_32", "chb03_33"]),
+}
+TRAIN, TEST = SPLITS["chb01"]
 CHANNELS = ["F7-T7", "T7-P7", "F8-T8", "T8-P8"]
 FS, BLOCK, HIDDEN, WARMUP, NFEAT = 256, 32, 8, 80, 40
 BPS = FS // BLOCK                      # blocks per second
@@ -200,7 +212,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--final", action="store_true", help="also score the kept-aside recordings")
     ap.add_argument("--score-only", action="store_true", help="score the weights already in common/ on the kept-aside recordings")
+    ap.add_argument("--patient", default="chb01", choices=sorted(SPLITS))
     a = ap.parse_args()
+    global TRAIN, TEST
+    TRAIN, TEST = SPLITS[a.patient]
     lib = build()
     if a.score_only:
         test = [load(lib, n) for n in TEST]
@@ -234,7 +249,7 @@ def main():
     report("model, training recordings, each scored by a model that never saw it (2 seeds)", rows)
 
     net = train(recs, l2, 0)
-    write_weights(WEIGHTS, net, thr, persist, "Trained on " + ", ".join(TRAIN) + " (CHB-MIT patient chb01).")
+    write_weights(WEIGHTS, net, thr, persist, "Trained on " + ", ".join(TRAIN) + f" (CHB-MIT patient {a.patient}).")
     print("wrote common/ml_weights.h")
     if a.final:
         lib = build()
