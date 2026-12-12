@@ -9,79 +9,108 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%2314181b'/%3E%3Cpath d='M4 12h4l2-6 4 12 2-6h4' fill='none' stroke='%23e9ecee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root { color-scheme: light dark;
-  --page:#f3f4f4; --surface:#ffffff; --raised:#f7f8f8; --ink:#14181b; --ink2:#5b6368; --line:#dfe2e4;
+  --page:#eef0f1; --surface:#ffffff; --raised:#f5f6f7; --ink:#14181b; --ink2:#5b6368; --line:#dcdfe2;
   --detector:#257de0; --seizure:#f47230; --backup:#00b894; --action:#1b64be;
   --good:#0aac23; --critical:#dc3c3d;
   --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px;
-  --r-sm:4px; --r-md:6px; --r-lg:8px;
+  --r-sm:4px; --r-md:6px; --r-lg:10px;
   --sans:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
   --display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
   --mono:"Cascadia Mono","Cascadia Code",Consolas,ui-monospace,monospace; }
 @media (prefers-color-scheme: dark) { :root {
-  --page:#0e1113; --surface:#14181b; --raised:#1a1f23; --ink:#e9ecee; --ink2:#98a1a7; --line:#272e33;
+  --page:#0b0d0f; --surface:#13171a; --raised:#1b2024; --ink:#eef1f2; --ink2:#98a1a7; --line:#262d32;
   --detector:#338ced; --seizure:#e76624; --backup:#00a888; --action:#6aabf1; } }
 * { box-sizing:border-box; }
 html,body { margin:0; }
 body { background:var(--page); color:var(--ink); font:16px/1.5 var(--sans); -webkit-font-smoothing:antialiased; }
 .skip { position:absolute; left:-999px; top:8px; background:var(--ink); color:var(--surface); padding:8px 12px; border-radius:var(--r-sm); z-index:5; }
 .skip:focus { left:16px; }
-main { max-width:1360px; margin:0 auto; padding:var(--s5) var(--s6) var(--s6); display:grid; gap:var(--s4); }
-@keyframes enter { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
-main > * { animation:enter .45s cubic-bezier(.2,.7,.2,1) both; }
-main > :nth-child(2) { animation-delay:.05s; } main > :nth-child(3) { animation-delay:.1s; }
-main > :nth-child(4) { animation-delay:.15s; } main > :nth-child(5) { animation-delay:.2s; } main > :nth-child(n+6) { animation-delay:.25s; }
-header { display:flex; flex-wrap:wrap; gap:var(--s4) var(--s5); align-items:center; justify-content:space-between; }
+main { max-width:1480px; margin:0 auto; padding:var(--s4) var(--s6) var(--s6); display:grid; gap:var(--s4); }
+@keyframes enter { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+main > * { animation:enter .5s cubic-bezier(.2,.7,.2,1) both; }
+main > :nth-child(2) { animation-delay:.06s; } main > :nth-child(3) { animation-delay:.12s; } main > :nth-child(n+4) { animation-delay:.18s; }
+
+header { display:flex; flex-wrap:wrap; gap:var(--s3) var(--s5); align-items:center; justify-content:space-between; }
 .brand { display:flex; align-items:center; gap:var(--s3); }
-.mark { width:36px; height:36px; border-radius:var(--r-lg); background:var(--ink); color:var(--surface); display:grid; place-items:center; flex:none; }
-h1 { font:600 24px/1.2 var(--display); letter-spacing:-.01em; margin:0; }
+.mark { width:40px; height:40px; border-radius:var(--r-lg); background:var(--ink); color:var(--surface); display:grid; place-items:center; flex:none; }
+h1 { font:650 22px/1.2 var(--display); letter-spacing:-.01em; margin:0; }
 h2 { font:600 16px/1.3 var(--display); margin:0; }
-.brand p { margin:2px 0 0; color:var(--ink2); font-size:14px; }
-.live { display:inline-flex; align-items:center; gap:var(--s2); font-size:14px; font-weight:500; color:var(--ink2); border:1px solid var(--line); border-radius:99px; padding:6px 12px; background:var(--surface); }
-.live i { width:8px; height:8px; border-radius:50%; background:var(--ink2); }
-.live[data-on="true"] { color:var(--ink); } .live[data-on="true"] i { background:var(--good); }
-.card { background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); padding:var(--s5); min-width:0; }
-.controls { display:flex; flex-wrap:wrap; gap:var(--s3) var(--s4); align-items:end; padding:var(--s4) var(--s5); }
-.field { display:grid; gap:var(--s1); font-size:13px; font-weight:500; color:var(--ink2); }
+.brand p { margin:0; color:var(--ink2); font-size:14px; }
+.controls { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s3); align-items:end; }
+.field { display:grid; gap:2px; font-size:13px; font-weight:500; color:var(--ink2); }
 .check { display:flex; align-items:center; gap:var(--s2); min-height:44px; font-size:14px; color:var(--ink); }
 .check input { width:18px; height:18px; accent-color:var(--action); margin:0; }
-.spacer { flex:1; }
-select,button { font:500 15px/1.2 var(--sans); color:var(--ink); background:var(--raised); border:1px solid var(--line); border-radius:var(--r-md); padding:0 var(--s4); min-height:44px; }
-select { padding-right:var(--s2); min-width:150px; }
+select,button { font:500 15px/1.2 var(--sans); color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:var(--r-md); padding:0 var(--s4); min-height:44px; }
+select { padding-right:var(--s2); }
 button { cursor:pointer; transition:transform .12s ease, border-color .12s ease, background .12s ease; }
 button:hover:not(:disabled) { border-color:var(--ink2); transform:translateY(-1px); }
 button:active:not(:disabled) { transform:translateY(0) scale(.98); }
 button:disabled { opacity:.4; cursor:default; }
 button.primary { background:var(--ink); color:var(--surface); border-color:var(--ink); font-weight:600; padding:0 var(--s5); }
 :focus-visible { outline:2px solid var(--action); outline-offset:2px; }
-.tiles { display:grid; grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr)); gap:var(--s4); }
-.tile { padding:var(--s4) var(--s5); display:grid; gap:2px; align-content:start; }
-.tile .k { color:var(--ink2); font-size:13px; font-weight:500; }
-.tile .v { font:600 30px/1.2 var(--display); letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
-.tile .s { color:var(--ink2); font-size:14px; min-height:21px; }
-#modeTile { border-left:4px solid var(--line); transition:border-color .2s ease; }
-#modeTile[data-mode="normal"] { border-left-color:var(--detector); }
-#modeTile[data-mode="fallback"], #modeTile[data-mode="quarantine"] { border-left-color:var(--backup); }
-.dot { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:10px; background:var(--ink2); vertical-align:2px; }
-.plothead { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:var(--s2) var(--s4); margin-bottom:var(--s3); }
-.plothead span { color:var(--ink2); font:14px var(--mono); }
-.plot { position:relative; } canvas { display:block; width:100%; height:440px; }
+.card { background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); padding:var(--s5); min-width:0; }
+#msg:empty { display:none; } #msg { border-left:4px solid var(--critical); padding:var(--s3) var(--s5); }
+
+/* the statement band: who is in charge, in words a judge can read from across the room */
+.band { --tone:var(--ink2); display:grid; grid-template-columns:minmax(0,1fr) auto; gap:var(--s5) var(--s7); align-items:center;
+  padding:var(--s5) var(--s6); border-radius:var(--r-lg); border:1px solid color-mix(in srgb, var(--tone) 45%, var(--line));
+  background:color-mix(in srgb, var(--tone) 13%, var(--surface)); transition:background .35s ease, border-color .35s ease; }
+.band[data-mode="normal"] { --tone:var(--detector); }
+.band[data-mode="fallback"] { --tone:var(--backup); }
+.band[data-mode="quarantine"] { --tone:var(--critical); }
+.band .eyebrow { display:flex; align-items:center; gap:var(--s2); font-size:14px; font-weight:500; color:var(--ink2); }
+.band .eyebrow i { width:10px; height:10px; border-radius:50%; background:var(--tone); }
+.band[data-live="true"] .eyebrow i { box-shadow:0 0 0 4px color-mix(in srgb, var(--tone) 30%, transparent); }
+.band .say { font:650 clamp(28px, 2.4vw + 8px, 44px)/1.12 var(--display); letter-spacing:-.025em; margin:var(--s1) 0; }
+.band .why { color:var(--ink2); font-size:16px; min-height:24px; }
+.figs { display:flex; gap:var(--s6); }
+.fig .v { font:650 34px/1.1 var(--display); letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+.fig .k { color:var(--ink2); font-size:13px; font-weight:500; max-width:130px; }
+.fig .s { color:var(--ink2); font-size:13px; min-height:19px; }
+
+.stage { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:var(--s4); align-items:start; }
+.col { display:grid; gap:var(--s4); min-width:0; }
+.cardhead { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:var(--s2) var(--s4); margin-bottom:var(--s3); }
+.cardhead span { color:var(--ink2); font:14px var(--mono); }
+
+/* the pipeline */
+#flow { display:block; width:100%; height:auto; }
+#flow text { font-family:var(--sans); fill:var(--ink); }
+#flow .t { font-size:19px; font-weight:600; } #flow .st { font-size:16.5px; fill:var(--ink2); } #flow .tag { font-size:15px; font-weight:500; fill:var(--ink2); }
+#flow .node rect { fill:var(--raised); stroke:var(--line); stroke-width:1.5; transition:stroke .25s ease, fill .25s ease; }
+#flow .wire { fill:none; stroke:var(--line); stroke-width:2; transition:stroke .25s ease, opacity .25s ease; }
+#flow[data-live="true"] .feed { stroke:var(--ink2); stroke-dasharray:3 7; animation:feed 1s linear infinite; }
+@keyframes feed { to { stroke-dashoffset:-20; } }
+#flow[data-path="detector"] #wDet, #flow[data-path="detector"] #wOut { stroke:var(--detector); }
+#flow[data-path="backup"] #wBak, #flow[data-path="backup"] #wOut { stroke:var(--backup); }
+#flow[data-path="detector"] #nDet rect { stroke:var(--detector); }
+#flow[data-path="backup"] #nBak rect { stroke:var(--backup); }
+#flow[data-det="dead"] #nDet rect, #flow[data-det="locked"] #nDet rect, #flow[data-det="silent"] #nDet rect { stroke:var(--critical); stroke-dasharray:5 4; fill:color-mix(in srgb, var(--critical) 10%, var(--raised)); }
+#flow[data-det="dead"] #wDet, #flow[data-det="locked"] #wDet, #flow[data-det="silent"] #wDet { opacity:.35; }
+#flow .alarm rect { fill:color-mix(in srgb, var(--seizure) 22%, var(--raised)); }
+#flow #nGua.no rect { stroke:var(--critical); fill:color-mix(in srgb, var(--critical) 16%, var(--raised)); }
+#flow #nStm.hit rect { stroke:var(--good); fill:color-mix(in srgb, var(--good) 18%, var(--raised)); }
+#flow #rogue { opacity:0; transition:opacity .2s ease; } #flow #rogue.show { opacity:1; }
+#flow #rogue path { fill:none; stroke:var(--critical); stroke-width:2; stroke-dasharray:6 5; }
+#flow #rogue text { fill:var(--critical); font-size:16px; font-weight:600; }
+#flow .zone { fill:none; stroke:var(--line); stroke-dasharray:2 5; }
+
+.plot { position:relative; } canvas { display:block; width:100%; height:380px; }
 .tip { position:absolute; pointer-events:none; background:var(--ink); color:var(--surface); font:13px var(--mono); padding:4px 8px; border-radius:var(--r-sm); white-space:nowrap; display:none; }
-.cols { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:var(--s4); }
-.cols h2 { margin-bottom:var(--s3); }
-.log { height:312px; overflow:auto; scrollbar-width:thin; }
+.log { height:236px; overflow:auto; scrollbar-width:thin; }
 table { width:100%; border-collapse:collapse; }
-td { padding:9px 12px 9px 0; border-bottom:1px solid var(--line); vertical-align:top; font-size:15px; }
+td { padding:8px 12px 8px 0; border-bottom:1px solid var(--line); vertical-align:top; font-size:15px; }
 td:first-child { color:var(--ink2); white-space:nowrap; font:14px/1.6 var(--mono); width:56px; }
 td.i { width:26px; font-weight:700; } .ok { color:var(--good); } .bad { color:var(--critical); } .info { color:var(--ink2); }
 #log tr:first-child td { animation:enter .25s ease both; }
-.faults { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s2); }
-.faults button { text-align:left; padding:10px var(--s4); min-height:64px; }
+.faults { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s2); }
+.faults button { text-align:left; padding:10px var(--s3); min-height:66px; background:var(--raised); }
+.faults button:hover:not(:disabled) { border-color:var(--critical); }
 .faults small { display:block; color:var(--ink2); font-size:13px; font-weight:400; margin-top:2px; }
 .note { color:var(--ink2); font-size:14px; margin:var(--s3) 0 0; } .note:empty { display:none; }
-#msg:empty { display:none; } #msg { border-left:4px solid var(--critical); padding:var(--s3) var(--s5); }
-footer { color:var(--ink2); font-size:13px; padding:var(--s2) 0 0; }
-@media (max-width:900px) { .tiles { grid-template-columns:repeat(2,minmax(0,1fr)); } .cols { grid-template-columns:minmax(0,1fr); } main { padding:var(--s4); } .spacer { display:none; } }
-@media (max-width:520px) { .tiles { grid-template-columns:minmax(0,1fr); } .field, select, .controls button { width:100%; } }
+footer { color:var(--ink2); font-size:13px; }
+@media (max-width:1100px) { .stage { grid-template-columns:minmax(0,1fr); } .band { grid-template-columns:minmax(0,1fr); } }
+@media (max-width:640px) { main { padding:var(--s4); } .figs { flex-wrap:wrap; gap:var(--s4) var(--s5); } .faults { grid-template-columns:repeat(2,minmax(0,1fr)); } .field, select, .controls button { width:100%; } .band { padding:var(--s5); } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation:none !important; transition:none !important; } }
 </style>
 </head>
@@ -90,39 +119,66 @@ footer { color:var(--ink2); font-size:13px; padding:var(--s2) 0 0; }
 <main>
 <header>
   <div class="brand">
-    <span class="mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg></span>
-    <div><h1>Tether</h1><p>A safety guardian between a seizure detector and a simulated brain stimulator</p></div>
+    <span class="mark" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg></span>
+    <div><h1>Tether</h1><p>Safety guardian for a simulated brain stimulator, on QNX 8.0</p></div>
   </div>
-  <span class="live" id="live" role="status"><i></i><span id="liveText">Idle</span></span>
+  <div class="controls" role="group" aria-label="Replay controls">
+    <label class="field">Recording <select id="rec"></select></label>
+    <label class="field">Detector <select id="det"><option value="ml">Small AI model</option><option value="rule">Fixed rules</option></select></label>
+    <label class="field">Speed <select id="speed"></select></label>
+    <label class="check"><input type="checkbox" id="skip" checked> Skip to the seizure</label>
+    <button id="stop">Stop</button>
+    <button class="primary" id="start">Start replay</button>
+  </div>
 </header>
 <div class="card" id="msg" role="alert"></div>
-<section class="card controls" aria-label="Replay controls">
-  <label class="field">Recording <select id="rec"></select></label>
-  <label class="field">Detector <select id="det"><option value="ml">Small AI model</option><option value="rule">Fixed rules</option></select></label>
-  <label class="field">Speed <select id="speed"></select></label>
-  <label class="check"><input type="checkbox" id="skip" checked> Skip to 1 minute before the seizure</label>
-  <span class="spacer"></span>
-  <button id="stop">Stop</button>
-  <button class="primary" id="start">Start replay</button>
+<section class="band" id="band" aria-label="Status">
+  <div>
+    <div class="eyebrow"><i></i><span id="liveText">Idle</span></div>
+    <div class="say" id="mode" role="status">Ready when you are</div>
+    <div class="why" id="why">Choose a recording and press Start replay.</div>
+  </div>
+  <div class="figs">
+    <div class="fig"><div class="v" id="pulses">0</div><div class="k">Pulses delivered</div><div class="s" id="pulses2"></div></div>
+    <div class="fig"><div class="v" id="blocked">0</div><div class="k">Requests blocked or cut down</div><div class="s" id="blocked2"></div></div>
+    <div class="fig"><div class="v" id="slow">–</div><div class="k">Slowest guardian decision</div><div class="s">on an emulator</div></div>
+  </div>
 </section>
-<section class="tiles" aria-label="Status">
-  <div class="card tile" id="modeTile"><div class="k">In charge now</div><div class="v"><span class="dot" id="modeDot"></span><span id="mode">Not running</span></div><div class="s" id="why"></div></div>
-  <div class="card tile"><div class="k">Pulses delivered</div><div class="v" id="pulses">0</div><div class="s" id="pulses2"></div></div>
-  <div class="card tile"><div class="k">Requests blocked or cut down</div><div class="v" id="blocked">0</div><div class="s" id="blocked2"></div></div>
-  <div class="card tile"><div class="k">Slowest guardian decision</div><div class="v" id="slow">–</div><div class="s">in this run, on an emulator</div></div>
+<section class="stage">
+  <div class="col">
+    <div class="card">
+      <div class="cardhead"><h2>How a pulse gets through</h2></div>
+      <svg id="flow" viewBox="0 0 720 336" role="img" aria-label="Brain signal feeds the untrusted detector and the trusted backup detector. Both can only ask the guardian, which alone can reach the stimulator.">
+        <rect class="zone" x="166" y="178" width="548" height="152" rx="10"/>
+        <text class="tag" x="702" y="318" text-anchor="end">Trusted, high priority</text>
+        <text class="tag" x="180" y="22">Untrusted, low priority</text>
+        <path class="wire feed" id="wEegDet" d="M124,167 C156,167 148,74 180,74"/>
+        <path class="wire feed" id="wEegBak" d="M124,167 C156,167 148,246 180,246"/>
+        <path class="wire" id="wDet" d="M352,74 C394,74 368,228 408,228"/>
+        <path class="wire" id="wBak" d="M352,250 L408,250"/>
+        <path class="wire" id="wOut" d="M552,240 L580,240"/>
+        <g id="rogue"><path id="wRogue" d="M352,56 C520,26 646,60 646,198"/><text x="520" y="30" text-anchor="middle">Blocked by QNX permissions</text></g>
+        <g class="node" id="nEeg"><rect x="8" y="132" width="116" height="70" rx="8"/><text class="t" x="20" y="162">Brain signal</text><text class="st" x="20" y="185">256 a second</text></g>
+        <g class="node" id="nDet"><rect x="180" y="36" width="172" height="76" rx="8"/><text class="t" x="194" y="68">Detector</text><text class="st" id="sDet" x="194" y="92">Idle</text></g>
+        <g class="node" id="nBak"><rect x="180" y="208" width="172" height="76" rx="8"/><text class="t" x="194" y="240">Backup detector</text><text class="st" id="sBak" x="194" y="264">Idle</text></g>
+        <g class="node" id="nGua"><rect x="408" y="198" width="144" height="86" rx="8"/><text class="t" x="422" y="232">Guardian</text><text class="st" id="sGua" x="422" y="256">Idle</text></g>
+        <g class="node" id="nStm"><rect x="580" y="198" width="132" height="86" rx="8"/><text class="t" x="594" y="232">Stimulator</text><text class="st" id="sStm" x="594" y="256">Simulated</text></g>
+        <g id="dots"></g>
+      </svg>
+    </div>
+    <div class="card"><div class="cardhead"><h2>Break the detector on purpose</h2></div>
+      <div class="faults" id="faults"></div></div>
+  </div>
+  <div class="col">
+    <div class="card" id="plot">
+      <div class="cardhead"><h2>Brain waves, one EEG channel</h2><span id="clock"></span></div>
+      <div class="plot"><canvas id="c" role="img" aria-label="Scrolling EEG trace with rows for the marked seizure, detector alarm, backup alarm and pulses"></canvas><div class="tip" id="tip"></div></div>
+      <p class="note" id="speedNote"></p>
+    </div>
+    <div class="card"><div class="cardhead"><h2>What happened</h2></div><div class="log"><table><tbody id="log"></tbody></table></div></div>
+  </div>
 </section>
-<section class="card" id="plot">
-  <div class="plothead"><h2>Brain waves, one EEG channel</h2><span id="clock"></span></div>
-  <div class="plot"><canvas id="c" role="img" aria-label="Scrolling EEG trace with rows for the marked seizure, detector alarm, backup alarm and pulses"></canvas><div class="tip" id="tip"></div></div>
-  <p class="note" id="speedNote"></p>
-</section>
-<section class="cols">
-  <div class="card"><h2>What happened</h2><div class="log"><table><tbody id="log"></tbody></table></div></div>
-  <div class="card"><h2>Break the detector on purpose</h2>
-    <div class="faults" id="faults"></div>
-    <p class="note">The detector is the untrusted part. Press one and watch how the guardian reacts.</p></div>
-</section>
-<footer>Research demo on QNX 8.0 in an emulator, not a medical device. EEG: CHB-MIT Scalp EEG Database, PhysioNet.</footer>
+<footer>Research demo in an emulator, not a medical device. EEG: CHB-MIT Scalp EEG Database, PhysioNet.</footer>
 </main>
 <script>
 "use strict";
@@ -138,7 +194,8 @@ let S, dirty = true, hoverX = null;
 
 function reset() {
   S = { run:{running:false,speed:1}, blocks:[], spans:{detector:[],backup:[]}, pulses:[], mode:null,
-        now:0, off:null, t:0, n:0, nb:0, blocked:0, clipped:0, slow:0, last:null };
+        now:0, off:null, t:0, n:0, nb:0, blocked:0, clipped:0, slow:0, last:null,
+        det:null, alarm:{detector:0,backup:0}, gMsg:"", gUntil:0, hitUntil:0, flown:0 };
   $("log").textContent = ""; dirty = true;
 }
 const eegTime = t => S.blocks.length ? S.now + Math.max(0, (t - S.t) / 1000 * S.run.speed) : S.now;
@@ -155,6 +212,20 @@ function say(kind, text, at) {
   body.prepend(tr); S.last = { key, n:1, cell:tr.lastChild };
   while (body.children.length > 200) body.lastChild.remove();
 }
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function fly(id, color, then) {                 // a dot travelling along one wire
+  const path = $(id); if (still || !path) { then && then(); return; }
+  const len = path.getTotalLength(), dot = document.createElementNS("http://www.w3.org/2000/svg", "circle"), t0 = performance.now();
+  dot.setAttribute("r", 7); dot.style.fill = color; $("dots").append(dot);
+  (function step(now) {
+    const k = Math.min(1, (now - t0) / 380), q = path.getPointAtLength(len * k);
+    dot.setAttribute("cx", q.x); dot.setAttribute("cy", q.y);
+    if (k < 1) requestAnimationFrame(step); else { dot.remove(); then && then(); }
+  })(t0);
+}
+const wire = source => source === "backup" ? "wBak" : "wDet";
+const later = ms => setTimeout(() => dirty = true, ms + 30);
+function refuse(text) { S.gMsg = text; S.gUntil = performance.now() + 1600; later(1600); }
 function span(who, active, at) {
   const a = S.spans[who], open = a.length && a[a.length-1][1] === null;
   if (active && !open) a.push([at, null]); else if (!active && open) a[a.length-1][1] = at;
@@ -172,30 +243,34 @@ function handle(m) {
     break;
   case "mode":
     S.mode = m.to; S.why = m.why;
+    S.det = m.to === "normal" ? "ok" : m.to === "quarantine" ? "locked" : S.det === "ok" ? "silent" : S.det === "locked" ? "warm" : S.det;
     if (m.to === "normal") say("ok", "Detector is healthy and warmed up, so it takes over", at);
     else if (m.to === "quarantine") say("bad", "Detector locked out for 10 seconds: " + m.why, at);
     else say("bad", "Backup takes over: " + m.why, at);
     break;
   case "detector_start": say("info", m.kind === "ml" ? "Detector started: small AI model" : "Detector started: fixed rules", at); break;
-  case "detector_new": if (!S.mode) S.mode = "fallback"; say("info", "New detector connected. It must warm up before it is trusted", at); break;
-  case "detect": span("detector", m.active, at); say("info", m.active ? "Detector sees a seizure" : "Detector: seizure pattern over", at); break;
-  case "backup_detect": span("backup", m.active, at); if (m.active) say("info", "Backup sees a seizure", at); break;
+  case "detector_new": S.det = "warm"; S.alarm.detector = 0; if (!S.mode) S.mode = "fallback"; say("info", "New detector connected. It must warm up before it is trusted", at); break;
+  case "detect": S.alarm.detector = m.active; span("detector", m.active, at); say("info", m.active ? "Detector sees a seizure" : "Detector: seizure pattern over", at); break;
+  case "backup_detect": S.alarm.backup = m.active; span("backup", m.active, at); if (m.active) say("info", "Backup sees a seizure", at); break;
   case "pulse": S.n++; if (m.source === "backup") S.nb++; S.pulses.push({ at, source:m.source });
+    fly(wire(m.source), css("--" + m.source), () => fly("wOut", css("--" + m.source), () => { S.hitUntil = performance.now() + 700; dirty = true; later(700); }));
     say("ok", "Pulse delivered (" + (m.amp_ua/1000) + " mA), asked for by the " + m.source, at); break;
   case "verdict":
     if (m.decide_us !== undefined) S.slow = Math.max(S.slow, m.decide_us);
-    if (m.verdict === "REJECT") { S.blocked++; say("bad", "Guardian refused the " + m.source + ": " + (REASON[m.reason] || m.reason), at); }
-    if (m.verdict === "CLIP") { S.clipped++; say("bad", "Guardian cut a " + (m.req_amp_ua/1000) + " mA request to " + (m.amp_ua/1000) + " mA: " + (REASON[m.reason] || m.reason), at); }
+    if (m.verdict === "REJECT") { S.blocked++;
+      if (performance.now() - S.flown > 140) { S.flown = performance.now(); fly(wire(m.source), css("--critical"), () => { refuse("Refused"); dirty = true; }); } say("bad", "Guardian refused the " + m.source + ": " + (REASON[m.reason] || m.reason), at); }
+    if (m.verdict === "CLIP") { S.clipped++; refuse("Cut to the limit"); say("bad", "Guardian cut a " + (m.req_amp_ua/1000) + " mA request to " + (m.amp_ua/1000) + " mA: " + (REASON[m.reason] || m.reason), at); }
     break;
   case "fault": say("info", "Fault triggered: " + ((FAULTS.find(f => f[0] === m.kind) || [])[1] || m.kind), at); break;
-  case "fault_result": if (m.kind === "rogue") say(m.open === "ok" && m.write === "ok" ? "bad" : "ok", "Direct access to the stimulator: " + (m.open === "ok" ? m.write : m.open), at); break;
+  case "fault_result": if (m.kind === "rogue") { $("rogue").classList.add("show"); setTimeout(() => $("rogue").classList.remove("show"), 3500); }
+    if (m.kind === "rogue") say(m.open === "ok" && m.write === "ok" ? "bad" : "ok", "Direct access to the stimulator: " + (m.open === "ok" ? m.write : m.open), at); break;
   case "kill_hung": say("info", "Supervisor stops the frozen detector", at); break;
-  case "died": if (S.run.running) { span(m.name === "detector" ? "detector" : "backup", 0, at); say("bad", "The " + m.name + " program died and is being restarted", at); } break;
+  case "died": if (S.run.running) { if (m.name === "detector") { S.det = "dead"; S.alarm.detector = 0; } span(m.name === "detector" ? "detector" : "backup", 0, at); say("bad", "The " + m.name + " program died and is being restarted", at); } break;
   case "eeg_loop": say("info", "Recording starts again", at); break;
   }
 }
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-function geometry(w) { return { l:124, r:w - 8, top:8, h:300, lanes:322, lane:24 }; }
+function geometry(w) { return { l:124, r:w - 8, top:8, h:250, lanes:268, lane:22 }; }
 function draw() {
   const c = $("c"), w = c.clientWidth, h = c.clientHeight, d = devicePixelRatio || 1;
   if (c.width !== Math.round(w*d) || c.height !== Math.round(h*d)) { c.width = Math.round(w*d); c.height = Math.round(h*d); }
@@ -231,17 +306,34 @@ function draw() {
   } else tip.style.display = "none";
 }
 function tiles() {
-  const run = S.run.running, M = { normal:["Detector","--detector"], fallback:["Backup","--backup"], quarantine:["Backup","--backup"] }[S.mode];
-  $("mode").textContent = !run ? "Not running" : M ? M[0] : "Starting"; $("modeDot").style.background = run && M ? "var(" + M[1] + ")" : "var(--ink2)";
-  $("why").textContent = !run ? "Press Start replay" : S.mode === "quarantine" ? "Detector is locked out" : S.mode === "fallback" ? "Detector not trusted yet" : S.mode ? "Guardian checks every request" : "";
-  $("live").dataset.on = run; $("liveText").textContent = run ? "Live on QNX 8.0" : "Idle";
-  $("modeTile").dataset.mode = run && S.mode ? S.mode : "";
-  $("pulses").textContent = S.n; $("pulses2").textContent = S.n ? (S.n - S.nb) + " from detector, " + S.nb + " from backup" : "";
-  $("blocked").textContent = S.blocked + S.clipped; $("blocked2").textContent = S.blocked || S.clipped ? S.blocked + " refused, " + S.clipped + " cut down" : "";
+  const run = S.run.running, now = performance.now(), ai = S.run.detector !== "rule";
+  const name = ai ? "AI detector" : "rule detector", mode = run ? S.mode : null;
+  const WHY = { "detector process died":"The detector crashed, and the supervisor is restarting it.",
+    "heartbeat deadline missed":"The detector stopped answering within 300 ms.",
+    "detector misbehaving":"Too many bad requests. It is shut out for 10 seconds." };
+  const band = $("band"); band.dataset.mode = mode || ""; band.dataset.live = run;
+  $("liveText").textContent = run ? "Live on QNX 8.0" : "Idle";
+  $("mode").textContent = !run ? "Ready when you are" : mode === "normal" ? "The " + name + " is in charge"
+    : mode === "quarantine" ? "The detector is locked out" : mode === "fallback" ? "The backup is in charge" : "Starting up";
+  $("why").textContent = !run ? "Choose a recording and press Start replay."
+    : mode === "normal" ? "It can only ask. The guardian checks every request before a pulse is allowed."
+    : mode === "quarantine" ? WHY["detector misbehaving"]
+    : mode ? (S.det === "warm" || !S.why ? "The " + name + " is warming up, so it is not trusted yet." : WHY[S.why] || S.why) : "";
+  $("pulses").textContent = S.n; $("pulses2").textContent = S.n ? (S.n - S.nb) + " detector, " + S.nb + " backup" : "";
+  $("blocked").textContent = S.blocked + S.clipped; $("blocked2").textContent = S.blocked || S.clipped ? S.blocked + " refused, " + S.clipped + " cut" : "";
   $("slow").textContent = S.slow ? (S.slow/1000).toFixed(2) + " ms" : "–";
   $("clock").textContent = S.blocks.length ? clock(S.now) + " into the recording" : "";
   $("speedNote").textContent = run && S.run.speed > 1 ? "Playing " + S.run.speed + "x faster than real life. Detections are the same, but you will see fewer pulses, because the guardian's safety gaps still run in real time. Use 1x for timing results." : "";
   $("stop").disabled = !run; document.querySelectorAll("#faults button").forEach(b => b.disabled = !run || !S.blocks.length);
+
+  const flow = $("flow"); flow.dataset.live = run && S.blocks.length > 0;
+  flow.dataset.path = !mode ? "" : mode === "normal" ? "detector" : "backup"; flow.dataset.det = !run ? "" : mode === "quarantine" && S.det !== "dead" ? "locked" : S.det || "";
+  $("sDet").textContent = !run ? (ai ? "Small AI model" : "Fixed rules") : S.det === "dead" ? "Crashed, restarting" : mode === "quarantine" ? "Locked out"
+    : S.det === "silent" ? "Not answering" : S.det === "ok" ? (S.alarm.detector ? "Sees a seizure" : "Trusted, watching") : "Warming up";
+  $("sBak").textContent = !run ? "Fixed rules" : S.alarm.backup ? "Sees a seizure" : mode === "normal" ? "Standing by" : "In charge";
+  $("nDet").classList.toggle("alarm", !!(run && S.alarm.detector)); $("nBak").classList.toggle("alarm", !!(run && S.alarm.backup));
+  $("nGua").classList.toggle("no", now < S.gUntil); $("sGua").textContent = now < S.gUntil ? S.gMsg : run ? "Checks every ask" : "Fixed limits";
+  $("nStm").classList.toggle("hit", now < S.hitUntil); $("sStm").textContent = run ? S.n + (S.n === 1 ? " pulse" : " pulses") : "Simulated";
 }
 function frame() { if (dirty) { dirty = false; tiles(); draw(); } requestAnimationFrame(frame); }
 
