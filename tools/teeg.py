@@ -5,7 +5,7 @@ import sys
 
 MAGIC = 0x47454554
 FS = 256
-NCH = 4
+NCH = 8
 MAX_SZ = 8
 
 

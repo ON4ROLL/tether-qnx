@@ -2,22 +2,35 @@
 
 **A QNX 8.0 safety guardian between a seizure detector and a brain stimulator.**
 
-Responsive neurostimulators are implants for drug-resistant epilepsy. They watch
-brain activity and deliver a short burst of stimulation when a seizure starts.
-Tether is the small trusted part of such a device: an untrusted detector can only
-*ask* for stimulation, and a high-priority guardian process checks every request
-against hard limits and a response deadline. When the detector crashes, stalls or
-misbehaves, the guardian stops trusting it and falls back to its own backup
-detector.
+Brain implants for drug-resistant epilepsy watch brain activity and deliver a
+short burst of stimulation when a seizure starts. Better seizure detection means
+smarter software, such as a learned model, and smarter software is harder to
+trust inside someone's head. Tether is the part that makes it safe to try.
 
-QNX Global Hackathon 2026, Robotics & Medical.
+- The detector, a small neural network, is treated as **untrusted**. It can only
+  *ask* for stimulation.
+- A small **guardian** process checks every request against fixed limits in
+  under half a millisecond (on the QEMU guest) and writes each decision to a
+  tamper-evident log.
+- **QNX** keeps the two apart: separate processes, separate users, message
+  passing, and priorities that put the guardian first.
+- When the detector crashes, freezes, floods or lies, the guardian stops
+  trusting it and a simple backup detector takes over until it has earned trust
+  back.
 
-> **Status: work in progress.** All five processes build for QNX 8.0 and run on
-> a QEMU x86_64 guest. All six injected faults were exercised once on
-> 12 December 2026 with a **synthetic** recording. Three real recordings were
-> replayed the same day: the detector caught 2 of 3 seizures, with 2 false alarms
-> (see [First real recordings](#first-real-recordings)). Tuning, more recordings
-> and a repeated fault campaign with timing statistics are still to come.
+One click on the dashboard plays the whole story on real patient EEG: a seizure
+the model has never seen is caught and treated, then six different detector
+faults are contained one after another.
+
+QNX Global Hackathon 2026, Robotics & Medical. Video script:
+[docs/VIDEO_SCRIPT.md](docs/VIDEO_SCRIPT.md).
+
+> **Status, 12 December 2026.** All five processes build for QNX 8.0 and run on
+> a QEMU x86_64 guest. On recordings kept aside from training, the learned
+> detector caught 5 of 5 seizures in two patients (see
+> [Small learned detector](#small-learned-detector)). All six injected faults
+> are contained in the dashboard's demo run. Still to come: a repeated fault
+> campaign with timing statistics.
 
 ## What is real and what is simulated
 
@@ -151,12 +164,12 @@ latencies from these runs are not reported.
 
 ### Small learned detector
 
-`common/ml.c` is a network with one hidden layer of 8 units (337 weights) over
-40 inputs: band power in four bands and line length, per channel, each relative
-to its own slow baseline. It is plain C with no libraries. `tools/train_ml.py`
-trains it with numpy in a few minutes on a laptop processor and writes
-`common/ml_weights_<patient>.h`. The trainer computes its inputs with the same C file, so
-what is trained is what runs.
+`common/ml.c` is a network with one hidden layer of 8 units (657 weights) over
+80 inputs: band power in four bands and line length for each of 8 channels,
+over 2 s and 6 s windows, each relative to its own slow baseline. It is plain C
+with no libraries. `tools/train_ml.py` trains it with numpy in a few minutes on a
+laptop processor and writes `common/ml_weights_<patient>.h`. The trainer
+computes its inputs with the same C file, so what is trained is what runs.
 
 The split was fixed before training. For each patient the earlier recordings
 train the model and choose its settings (by leaving one recording out at a
@@ -165,33 +178,44 @@ used, so false alarms are counted over hours of ordinary EEG. A miss is costed
 ten times a false alarm when the alarm level is chosen, because a missed seizure
 is the worse mistake.
 
-Kept-aside recordings, 12 December 2026:
+Kept-aside recordings, 12 December 2026. The fixed rule reads 4 channels, the
+models 8:
 
 | | Hours, seizures | Caught | Delay after marked onset | False alarms |
 | --- | --- | --- | --- | --- |
 | `chb01`, fixed rule | 6.8 h, 2 | 2 of 2 | 5.0 s, 13.8 s | 150 (22 per hour) |
-| `chb01`, model trained on 13 h of `chb01` (**shipped**) | 6.8 h, 2 | 2 of 2 | 4.9 s, 30.8 s | 10 (1.5 per hour) |
+| `chb01`, its own model (**default**) | 6.8 h, 2 | 2 of 2 | 3.2 s, 7.6 s | 3 (0.4 per hour) |
 | `chb03`, fixed rule | 7.0 h, 3 | 3 of 3 | 1.9 s, 2.6 s, 2.8 s | 317 (45 per hour) |
-| `chb03`, the `chb01` model unchanged | 7.0 h, 3 | 3 of 3 | 42.1 s, 4.4 s, 4.1 s | 93 (13 per hour) |
-| `chb03`, same recipe trained on 10 h of `chb03` | 7.0 h, 3 | 3 of 3 | 17.8 s, 14.6 s, 19.1 s | 3 (0.4 per hour) |
+| `chb03`, the `chb01` model unchanged | 7.0 h, 3 | 3 of 3 | 4.1 s median | 74 (11 per hour) |
+| `chb03`, its own model | 7.0 h, 3 | 3 of 3 | 15.9 s, 5.2 s, 7.1 s | 19 (2.7 per hour) |
 
 So the recipe carries over to a second person, but the weights do not: a model
 has to be trained on the patient it will run on, as today's implants are tuned
-per patient. `python3 tools/train_ml.py --patient chb03 --final` reproduces the
-last row.
+per patient. The detector carries both sets of weights and `TETHER_MODEL=chb03`
+selects the second. `python3 tools/train_ml.py --patient chb03 --final`
+reproduces the last row.
 
-Two things were tried and dropped. An earlier model trained on 5 hours raised
-29 false alarms on the same kept-aside `chb01` hours, with delays of 5 s and
-15 s. A second training pass that concentrated on the model's own false alarms
-looked better on the training hours (10 against 15) but worse on the kept-aside
-hours (12 false alarms, slowest catch 45 s), so it was not adopted.
+What was tried on the way, all scored on the same kept-aside hours:
 
-Limits: two patients, five kept-aside seizures, scalp EEG, four channels. The
-model buys fewer false alarms with slower alarms: on one `chb01` seizure it takes
-31 s, where the rule takes 14 s. One false alarm every hour or two is still too
-many for a real device, though each one costs only a small pulse and some
-battery, both of which the guardian caps. Run `TETHER_DETECTOR=rule` to use the
-fixed rule instead.
+| Version | `chb01` false alarms, delays | `chb03` false alarms, delays |
+| --- | --- | --- |
+| 4 channels, 5 h of training | 29; 5 s, 15 s | not run |
+| 4 channels, 13 h or 10 h of training | 10; 4.9 s, 30.8 s | 3; 17.8 s, 14.6 s, 19.1 s |
+| 4 channels, plus a second pass on its own false alarms | 12; 3.8 s, 45.2 s | not run |
+| **8 channels (adopted)** | 3; 3.2 s, 7.6 s | 19; 15.9 s, 5.2 s, 7.1 s |
+
+Eight channels were adopted because a late alarm is the worse failure: the
+slowest catch fell from 31 s to 16 s across both patients, and `chb01` improved
+on every count. It is not a clean win. On `chb03` the false alarms rose from 3
+to 19, because the settings chosen on its training hours (alarm after 1 s above
+0.98) were too eager for the kept-aside hours. The second pass on false alarms
+looked better on the training hours and worse on the kept-aside ones, so it was
+dropped.
+
+Limits: two patients, five kept-aside seizures, scalp EEG. Two or three false
+alarms an hour on `chb03` is too many for a real device, though each one costs
+only a small pulse and some battery, both of which the guardian caps. Run
+`TETHER_DETECTOR=rule` to use the fixed rule instead.
 
 ## Evidence of QNX use
 

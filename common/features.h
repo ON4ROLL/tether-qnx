@@ -9,6 +9,11 @@
 
 #define DET_SHORT_BLOCKS 16      /* 2 s short-term window */
 
+/* The rule reads the first four channels only (the two temporal pairs on
+ * each side), which is what its thresholds were set on. The learned model in
+ * ml.c reads all of them. */
+#define DET_NCH 4
+
 struct det_config {
     double k_ll;          /* line length must exceed k_ll * trend     */
     double k_area;        /* area must exceed k_area * trend          */
@@ -23,7 +28,7 @@ struct det_state {
     double ll_hist[DET_SHORT_BLOCKS], area_hist[DET_SHORT_BLOCKS];
     int    hist_n, hist_i;
     double ll_trend, area_trend;
-    int16_t last[EEG_NCH];
+    int16_t last[DET_NCH];
     int    have_last;
     int    blocks;        /* blocks seen */
     int    above, below;

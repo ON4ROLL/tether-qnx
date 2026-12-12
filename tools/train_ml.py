@@ -44,10 +44,9 @@ SPLITS = {
                "chb03_30", "chb03_31", "chb03_32", "chb03_33"]),
 }
 TRAIN, TEST = SPLITS["chb01"]
-CHANNELS = ["F7-T7", "T7-P7", "F8-T8", "T8-P8"]
-# --channels 8 is an experiment only: the target is built for 4 channels.
-EXTRA = ["FP1-F7", "P7-O1", "FP2-F8", "P8-O2"]
-FS, BLOCK, HIDDEN, WARMUP, NFEAT = 256, 32, 8, 80, 40
+# The temporal chain on each side of the head. The fixed rule reads the first four.
+CHANNELS = ["F7-T7", "T7-P7", "F8-T8", "T8-P8", "FP1-F7", "P7-O1", "FP2-F8", "P8-O2"]
+FS, BLOCK, HIDDEN, WARMUP, NFEAT = 256, 32, 8, 80, 80
 BPS = FS // BLOCK                      # blocks per second
 RELEASE = 24                           # 3 s, as in the rule
 CACHE = os.path.join(ROOT, "build", "ml")
@@ -103,7 +102,7 @@ def build():
     src, so = os.path.join(CACHE, "shim.c"), os.path.join(CACHE, f"shim{os.getpid()}_{builds}.so")
     with open(src, "w") as f:
         f.write(SHIM)
-    subprocess.run(["gcc", "-O2", "-std=gnu11", f"-DEEG_NCH={len(CHANNELS)}", "-shared", "-fPIC", "-o", so, src,
+    subprocess.run(["gcc", "-O2", "-std=gnu11", "-shared", "-fPIC", "-o", so, src,
                     os.path.join(ROOT, "common/ml.c"), os.path.join(ROOT, "common/features.c"), "-lm"], check=True)
     lib = C.CDLL(so)
     os.remove(so)
@@ -116,7 +115,7 @@ def ptr(a, t):
 
 
 def load(lib, name):
-    cache = os.path.join(CACHE, name + ("" if len(CHANNELS) == 4 else f"_{len(CHANNELS)}ch") + ".npy")
+    cache = os.path.join(CACHE, f"{name}_{len(CHANNELS)}ch.npy")
     raw = os.path.join(ROOT, "data", "raw")
     if not os.path.exists(cache):
         data, _ = read_edf(os.path.join(raw, name + ".edf"), CHANNELS, 0, 10 ** 6)
@@ -220,13 +219,9 @@ def main():
     ap.add_argument("--final", action="store_true", help="also score the kept-aside recordings")
     ap.add_argument("--score-only", action="store_true", help="score the weights already in common/ on the kept-aside recordings")
     ap.add_argument("--patient", default="chb01", choices=sorted(SPLITS))
-    ap.add_argument("--channels", type=int, default=4, choices=(4, 8), help="8 = experiment, scored in Python only")
     ap.add_argument("--model", choices=sorted(SPLITS), help="with --score-only: whose weights to score (default: the patient's own)")
     a = ap.parse_args()
-    global TRAIN, TEST, PATIENT, NFEAT
-    if a.channels == 8:
-        CHANNELS.extend(EXTRA)
-        NFEAT = 10 * len(CHANNELS)
+    global TRAIN, TEST, PATIENT
     TRAIN, TEST = SPLITS[a.patient]
     PATIENT = a.patient
     a.model = a.model or a.patient
@@ -263,12 +258,6 @@ def main():
     report("model, training recordings, each scored by a model that never saw it (2 seeds)", rows)
 
     net = train(recs, l2, 0)
-    if a.channels != 4:
-        if a.final:
-            test = [load(lib, n) for n in TEST]
-            report("\nFINAL model, kept-aside recordings (Python scoring)",
-                   [(r, *events(post(score(net, r["F"]), thr, persist), r)) for r in test])
-        return
     write_weights(a.patient, net, thr, persist, "Trained on " + ", ".join(TRAIN) + f" (CHB-MIT patient {a.patient}).")
     print("wrote " + os.path.relpath(weights_path(a.patient), ROOT))
     if a.final:

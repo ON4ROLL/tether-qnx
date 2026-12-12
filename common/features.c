@@ -32,7 +32,7 @@ int det_push(struct det_state *d, const struct eeg_block *b)
     int ch, i, start = 0;
 
     /* Per-block features, averaged over channels. */
-    for (ch = 0; ch < EEG_NCH; ch++) {
+    for (ch = 0; ch < DET_NCH; ch++) {
         int prev;
         if (d->have_last) { prev = d->last[ch]; start = 0; }
         else              { prev = b->uv[0][ch]; start = 1; }
@@ -45,8 +45,8 @@ int det_push(struct det_state *d, const struct eeg_block *b)
         d->last[ch] = b->uv[EEG_BLOCK - 1][ch];
     }
     d->have_last = 1;
-    ll /= EEG_NCH;
-    area /= EEG_NCH;
+    ll /= DET_NCH;
+    area /= DET_NCH;
 
     /* Short-term window. */
     d->ll_hist[d->hist_i] = ll;
