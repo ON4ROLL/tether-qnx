@@ -92,6 +92,8 @@ button.primary { background:var(--ink); color:var(--surface); border-color:var(-
 .stat .k { font-size:14px; line-height:1.35; color:var(--ink); opacity:.85; }
 .meter { height:6px; border-radius:99px; background:color-mix(in srgb, var(--ink) 14%, transparent); overflow:hidden; margin-top:6px; }
 .meter i { display:block; height:100%; width:0; border-radius:99px; background:var(--good); transition:width .3s ease; }
+#battStat[data-low="true"] .v { color:var(--warning); } #battStat[data-low="true"] .meter i { background:var(--warning); }
+.mini { margin-top:6px; min-height:28px; padding:0 10px; font-size:13px; border-radius:6px; }
 .disc { margin:0; font-size:14px; color:var(--ink2); line-height:1.2; }
 .logcard { display:flex; flex-direction:column; }
 .log { height:260px; overflow:auto; scrollbar-width:thin; }
@@ -153,6 +155,10 @@ footer { color:var(--ink2); font-size:14px; }
   body[data-view="live"] .faults button { min-height:44px; font-size:15px; }
   body[data-view="live"] .band .why { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   body[data-view="live"] .cardhead { margin-bottom:var(--s2); }
+  body[data-view="live"] .stats { gap:var(--s4); } body[data-view="live"] .stat { width:132px; }
+  body[data-view="live"] .stat .k { font-size:12px; line-height:1.25; } body[data-view="live"] .stat .v { font-size:22px; }
+  body[data-view="live"] .band .say { font-size:28px; } body[data-view="live"] .band { padding:10px var(--s5); gap:var(--s4); }
+  body[data-view="live"] .mini { min-height:24px; margin-top:4px; }
   body[data-view="live"] .field { grid-auto-flow:column; align-items:center; gap:var(--s2); }
   body[data-view="live"] select, body[data-view="live"] header button { min-height:40px; padding:0 var(--s3); }
 }
@@ -190,6 +196,7 @@ footer { color:var(--ink2); font-size:14px; }
     <div class="stat"><div class="v" id="slow">–</div><div class="k" id="slowK">worst guardian decision</div><div class="meter" role="img" aria-label="Share of the 125 ms used"><i id="slowBar"></i></div></div>
     <div class="stat"><div class="v" id="blocked">0</div><div class="k" id="blocked2">unsafe requests stopped</div></div>
     <div class="stat"><div class="v" id="pulses">0</div><div class="k" id="pulses2">pulses delivered, 5 at most per seizure</div></div>
+    <div class="stat" id="battStat"><div class="v" id="batt">100%</div><div class="k" id="battK">implant battery, simulated</div><div class="meter" role="img" aria-label="Battery level"><i id="battBar"></i></div><button class="mini" id="battBtn" type="button">Set to 15%</button></div>
   </div>
 </section>
 <section class="stage v-live">
@@ -243,14 +250,14 @@ const FAULTS = [["crash","Crash it","The program dies"],["hang","Freeze it","It 
   ["stale","Use old data","2 seconds out of date"],["rogue","Bypass the guardian","Go straight to the stimulator"]];
 const REASON = { clip_amplitude:"current too high", clip_charge:"too much charge", clip_duration:"burst too long",
   bad_params:"invalid settings", stale_eeg:"brain data too old", min_gap:"too soon after the last pulse",
-  episode_cap:"limit for this episode reached", daily_cap:"daily limit reached", not_trusted:"detector not trusted right now" };
+  episode_cap:"limit for this episode reached", battery_save:"battery low, so follow-up pulses are trimmed", daily_cap:"daily limit reached", not_trusted:"detector not trusted right now" };
 const WINDOW = 30, BLOCK = 0.125;          // seconds of EEG shown, seconds per block
 let S, dirty = true, hoverX = null;
 
 function reset() {
   S = { run:{running:false,speed:1}, blocks:[], spans:{detector:[],backup:[]}, pulses:[], mode:null,
         now:0, off:null, t:0, n:0, nb:0, blocked:0, clipped:0, slow:0, last:null,
-        det:null, alarm:{detector:0,backup:0}, gMsg:"", gUntil:0, hitUntil:0, flown:0,
+        det:null, batt:1000, day:0, dayMax:1000, lowPct:20, alarm:{detector:0,backup:0}, gMsg:"", gUntil:0, hitUntil:0, flown:0,
         flash:{until:0,prio:0,tone:"",text:"",sub:"",n:0} };
   $("log").textContent = ""; dirty = true;
 }
@@ -328,7 +335,12 @@ function handle(m) {
     flash("good", "Pulse allowed: " + (m.amp_ua/1000) + " mA", "Asked for by the " + m.source + ", checked by the guardian.", 1600, 0);
     fly(feed(m.source), css("--" + m.source), () => fly(wire(m.source), css("--" + m.source), () => fly("wOut", css("--" + m.source), () => { S.hitUntil = performance.now() + 700; dirty = true; later(700); })));
     say("ok", "Pulse delivered (" + (m.amp_ua/1000) + " mA), asked for by the " + m.source, at); break;
+  case "guardian_start": if (m.batt !== undefined) { S.batt = m.batt; S.dayMax = m.day_max; S.lowPct = m.batt_low_pct; } break;
+  case "battery": S.batt = m.batt;
+    if (m.low) flash("warn", "Battery low", "The first pulse for every seizure is still allowed. Follow-up pulses drop from 5 to 3.", 4500, 2);
+    say(m.low ? "bad" : "info", m.low ? "Battery low (" + Math.round(m.batt/10) + "%): follow-up pulses trimmed, first pulse always allowed" : "Battery set to " + Math.round(m.batt/10) + "%", at); break;
   case "verdict":
+    if (m.batt !== undefined) { S.batt = m.batt; S.day = m.day; S.dayMax = m.day_max; }
     if (m.decide_us !== undefined) S.slow = Math.max(S.slow, m.decide_us);
     if (m.verdict === "REJECT") { S.blocked++;
       if (performance.now() - S.flown > 140) { S.flown = performance.now(); fly(feed(m.source), css("--critical"), () => fly(wire(m.source), css("--critical"), () => { refuse("Refused"); dirty = true; }, true)); }
@@ -406,7 +418,11 @@ function tiles() {
   $("blocked").textContent = S.blocked + S.clipped;
   $("blocked2").textContent = "unsafe requests stopped" + (S.blocked || S.clipped ? ": " + S.blocked + " refused, " + S.clipped + " cut" : "");
   $("pulses").textContent = S.n;
-  $("pulses2").textContent = S.n ? "pulses delivered: " + (S.n - S.nb) + " detector, " + S.nb + " backup" : "pulses delivered, 5 at most per seizure";
+  $("pulses2").textContent = S.n ? "pulses delivered: " + (S.n - S.nb) + " detector, " + S.nb + " backup. Today " + S.day + " of " + S.dayMax : "pulses delivered, 5 at most per seizure";
+  const low = S.batt <= S.lowPct * 10;
+  $("batt").textContent = (S.batt / 10).toFixed(S.batt % 10 ? 1 : 0) + "%"; $("battBar").style.width = S.batt / 10 + "%"; $("battStat").dataset.low = low;
+  $("battK").textContent = low ? "battery low: 3 pulses per seizure, replace soon" : "implant battery, simulated";
+  $("battBtn").textContent = low ? "Set to full" : "Set to 15%"; $("battBtn").disabled = !run || !S.blocks.length;
   $("clock").textContent = S.blocks.length ? clock(S.now) + " into the recording" : "";
   $("speedNote").textContent = run && S.run.speed > 1 ? "Playing " + S.run.speed + "x faster than real life, so fewer pulses fit in. Use 1x for timing results." : "";
   $("stop").disabled = !run; document.querySelectorAll(".faults button").forEach(b => b.disabled = !run || !S.blocks.length);
@@ -444,6 +460,7 @@ function view() {
 addEventListener("hashchange", view); view();
 $("start").onclick = e => post("/start", { rec:$("rec").value, speed:+$("speed").value, detector:$("det").value, skip:$("skip").checked }, e.currentTarget);
 $("stop").onclick = e => post("/stop", {}, e.currentTarget);
+$("battBtn").onclick = () => post("/battery", { pct:S.batt <= S.lowPct * 10 ? 100 : 15 }, null);
 $("c").onmousemove = e => { hoverX = e.offsetX; dirty = true; }; $("c").onmouseleave = () => { hoverX = null; dirty = true; };
 addEventListener("resize", () => dirty = true); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => dirty = true);
 

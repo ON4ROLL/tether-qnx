@@ -30,7 +30,7 @@ GUEST_DIR = "/data/tether"
 FAULTS = ("overdrive", "stale", "rogue", "crash", "hang", "flood")
 SPEEDS = (1, 5, 20)
 LEAD_S = 60                     # "skip" starts this long before the seizure
-STOP_CMD = "slay -f supervisor detector guardian stim eeg >/dev/null 2>&1; true"
+STOP_CMD = "slay -f supervisor detector guardian stim eeg >/dev/null 2>&1; rm -f /dev/shmem/tether_battery; true"
 
 cond = threading.Condition()
 history = collections.deque(maxlen=20000)   # (number, json text)
@@ -113,6 +113,11 @@ def action(path, body):
             if body.get("kind") not in FAULTS:
                 raise ValueError("unknown fault")
             guest(f"{GUEST_DIR}/faultctl {body['kind']}")
+        elif path == "/battery":
+            if body.get("pct") not in (15, 100):
+                raise ValueError("unknown battery level")
+            # the guardian's simulated fuel gauge; it only believes a file root owns
+            guest(f'echo "{body["pct"]} $(date +%s)$$" > /dev/shmem/tether_battery')
         else:
             raise ValueError("unknown action")
 

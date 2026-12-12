@@ -11,6 +11,7 @@
 #define TETHER_EEG_DEV         "/dev/eeg"
 #define TETHER_STIM_DEV        "/dev/stim"
 #define TETHER_FAULT_FILE      "/dev/shmem/tether_fault"
+#define TETHER_BATTERY_FILE    "/dev/shmem/tether_battery"   /* simulated fuel gauge */
 
 /* Unix identities. The stimulator serves only TETHER_UID_GUARDIAN. */
 #define TETHER_UID_GUARDIAN 200
@@ -109,6 +110,7 @@ enum tether_reason {
     R_EPISODE_CAP,        /* too many therapies in this episode        */
     R_DAILY_CAP,          /* daily therapy budget used up              */
     R_NOT_TRUSTED,        /* detector is in fallback or quarantine     */
+    R_BATTERY_SAVE,       /* follow-up pulse withheld: battery is low  */
     R_REASON_COUNT
 };
 

@@ -77,6 +77,39 @@ static void test_episode_and_day(void)
     CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_ACCEPT);
 }
 
+/* A low battery trims follow-up therapies and never the first one. */
+static void test_battery(void)
+{
+    struct g_limits l; struct g_state s; struct stim_params out; enum tether_reason r;
+    int64_t t = 0; uint32_t i, pct, before;
+    g_limits_default(&l); g_state_init(&s);
+    CHECK(g_battery_permille(&l, &s) == 1000 && !g_battery_low(&l, &s));
+    CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_ACCEPT);
+    CHECK(g_battery_permille(&l, &s) < 1000);             /* a therapy costs charge */
+    before = g_battery_permille(&l, &s);
+    CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_REJECT);
+    CHECK(g_battery_permille(&l, &s) == before);          /* a refusal costs nothing */
+
+    for (pct = 0; pct <= l.batt_low_pct; pct += 5) {      /* even an empty battery */
+        g_state_init(&s); g_battery_set(&l, &s, pct);
+        CHECK(g_battery_low(&l, &s));
+        for (i = 0, t = 0; i < l.episode_max_low; i++, t += l.min_gap_ms)
+            CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_ACCEPT);
+        CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_REJECT && r == R_BATTERY_SAVE);
+        t += l.episode_reset_ms;                          /* the next seizure */
+        CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_ACCEPT);
+    }
+    g_limits_default(&l); l.episode_max_low = 0;          /* a bad setting cannot block the first */
+    g_state_init(&s); g_battery_set(&l, &s, 0);
+    CHECK(g_evaluate(&l, &s, &GOOD, 0, 0, &out, &r) == V_ACCEPT);
+    CHECK(g_evaluate(&l, &s, &GOOD, 0, l.min_gap_ms, &out, &r) == V_REJECT && r == R_BATTERY_SAVE);
+
+    g_state_init(&s); g_battery_set(&l, &s, 150);         /* clamps */
+    CHECK(g_battery_permille(&l, &s) == 1000);
+    g_battery_set(&l, &s, 21); CHECK(!g_battery_low(&l, &s));
+    g_battery_set(&l, &s, 20); CHECK(g_battery_low(&l, &s));
+}
+
 /* Property test: whatever is asked, whatever the timing, nothing unsafe
  * is ever granted and the rate limits always hold. */
 static void test_fuzz(void)
@@ -211,6 +244,7 @@ int main(void)
     test_clip();
     test_bad_and_stale();
     test_episode_and_day();
+    test_battery();
     test_fuzz();
     test_detector();
     printf("%d checks, %d failures\n", checks, failures);

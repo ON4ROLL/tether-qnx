@@ -16,6 +16,9 @@ struct g_limits {
     uint32_t episode_reset_ms;  /* quiet time that ends an episode        */
     uint32_t day_max;           /* therapies per 24 h                     */
     uint32_t stale_ms;          /* oldest EEG a request may rest on       */
+    uint64_t batt_full_pc;      /* charge a full battery can deliver (pC) */
+    uint32_t batt_low_pct;      /* at or below this, save energy          */
+    uint32_t episode_max_low;   /* therapies per episode on a low battery */
 };
 
 struct g_state {
@@ -23,6 +26,7 @@ struct g_state {
     uint32_t episode_count;
     int64_t  day_start_ms;      /* -1 = window not started */
     uint32_t day_count;
+    uint64_t batt_used_pc;      /* charge delivered so far; 0 = full      */
     /* statistics */
     uint32_t n_accept, n_clip, n_reject;
     uint32_t n_reason[R_REASON_COUNT];
@@ -39,6 +43,12 @@ enum tether_verdict g_evaluate(const struct g_limits *l, struct g_state *s,
                                const struct stim_params *req, int64_t age_ms,
                                int64_t now_ms, struct stim_params *out,
                                enum tether_reason *reason);
+
+/* Simulated implant battery. A low battery never costs a seizure its first
+ * therapy: it only trims the follow-up therapies in the same episode. */
+void g_battery_set(const struct g_limits *l, struct g_state *s, uint32_t pct);
+uint32_t g_battery_permille(const struct g_limits *l, const struct g_state *s);
+int g_battery_low(const struct g_limits *l, const struct g_state *s);
 
 /* True if every field of p is inside the limits. Used by tests to prove
  * that nothing unsafe is ever delivered. */

@@ -27,6 +27,7 @@
 #include <sys/iomsg.h>
 #include <sys/neutrino.h>
 #include <sys/siginfo.h>
+#include <sys/stat.h>
 
 #include "../common/tether.h"
 #include "../common/rules.h"
@@ -60,6 +61,8 @@ static int64_t strike_ms[STRIKE_LIMIT];
 static int strike_i;
 static int64_t quarantine_until_ms;
 static uint64_t worst_decide_ns;
+static long gauge_nonce = -1;
+static int gauge_tick;
 
 static const struct stim_params BACKUP_PARAMS = { 1000, 160, 200, 100 };
 
@@ -100,12 +103,37 @@ static void decide(const struct stim_params *req, uint64_t eeg_ts_ns, int source
     rep->granted = out;
     telem(1, "\"ev\":\"verdict\",\"source\":\"%s\",\"verdict\":\"%s\",\"reason\":\"%s\","
              "\"req_amp_ua\":%u,\"amp_ua\":%u,\"pw_us\":%u,\"dur_ms\":%u,"
-             "\"eeg_age_ms\":%lld,\"decide_us\":%llu,\"worst_decide_us\":%llu",
+             "\"eeg_age_ms\":%lld,\"decide_us\":%llu,\"worst_decide_us\":%llu,"
+             "\"batt\":%u,\"day\":%u,\"day_max\":%u",
           source == STIM_SRC_BACKUP ? "backup" : "detector",
           tether_verdict_str(v), tether_reason_str(reason),
           req->amp_ua, out.amp_ua, out.pw_us, out.dur_ms, (long long)age_ms,
           (unsigned long long)((t1 - t0) / 1000u),
-          (unsigned long long)(worst_decide_ns / 1000u));
+          (unsigned long long)(worst_decide_ns / 1000u),
+          g_battery_permille(&lim, &st), st.day_count, lim.day_max);
+}
+
+/* The simulated fuel gauge: a file holding "<percent> <nonce>". Only root
+ * may own it, so the detector cannot fake a low battery to cut therapy.
+ * Call with mu held. */
+static void read_gauge(void)
+{
+    char buf[32];
+    struct stat sb;
+    unsigned pct;
+    long nonce;
+    ssize_t n;
+    int fd = open(TETHER_BATTERY_FILE, O_RDONLY);
+    if (fd == -1) return;
+    n = fstat(fd, &sb) == 0 && sb.st_uid == 0 ? read(fd, buf, sizeof buf - 1) : -1;
+    close(fd);
+    if (n <= 0) return;
+    buf[n] = '\0';
+    if (sscanf(buf, "%u %ld", &pct, &nonce) != 2 || nonce == gauge_nonce) return;
+    gauge_nonce = nonce;
+    g_battery_set(&lim, &st, pct);
+    telem(1, "\"ev\":\"battery\",\"batt\":%u,\"low\":%d", g_battery_permille(&lim, &st),
+          g_battery_low(&lim, &st));
 }
 
 /* A detector that keeps sending bad requests is locked out. mu held. */
@@ -184,6 +212,7 @@ static void on_tick(void)
         set_mode(M_FALLBACK, "heartbeat deadline missed");
     if (mode == M_QUARANTINE && now >= quarantine_until_ms)
         set_mode(M_FALLBACK, "quarantine over");
+    if (++gauge_tick >= 500 / TICK_MS) { gauge_tick = 0; read_gauge(); }
     if (det_scoid != -1 && !kicked && now - last_hb_ms > HB_HANG_KICK_MS) {
         kicked = 1;
         do_kick = 1;
@@ -317,8 +346,10 @@ int main(void)
     if (pthread_create(&tid, &pa, backup_thread, NULL) != 0) { perror("pthread_create"); return 1; }
 
     telem(1, "\"ev\":\"guardian_start\",\"uid\":%d,\"amp_max_ua\":%u,\"min_gap_ms\":%u,"
-             "\"episode_max\":%u,\"day_max\":%u,\"stale_ms\":%u",
-          (int)getuid(), lim.amp_max_ua, lim.min_gap_ms, lim.episode_max, lim.day_max, lim.stale_ms);
+             "\"episode_max\":%u,\"day_max\":%u,\"stale_ms\":%u,\"batt\":%u,"
+             "\"batt_low_pct\":%u,\"episode_max_low\":%u",
+          (int)getuid(), lim.amp_max_ua, lim.min_gap_ms, lim.episode_max, lim.day_max, lim.stale_ms,
+          g_battery_permille(&lim, &st), lim.batt_low_pct, lim.episode_max_low);
 
     for (;;) {
         rcvid_t rcvid = MsgReceive(att->chid, &msg, sizeof msg, &info);
