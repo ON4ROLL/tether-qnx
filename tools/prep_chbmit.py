@@ -6,13 +6,13 @@ Open Data Commons Attribution License v1.0. Cite: Shoeb A. (2009) and
 Goldberger et al. (2000), PhysioNet.
 
 For each seizure file this keeps 4 channels and a window around the first
-seizure (10 minutes before onset to 2 minutes after the end by default), so
-each output is under 2 MB and fits easily on the QEMU image.
+seizure (10 minutes before onset to 15 minutes after the end by default), so
+each output is about 3 MB and fits easily on the QEMU image.
 
 Pure standard library: no numpy, no pyedflib.
 
 usage: prep_chbmit.py [--patient chb01] [--count 5] [--out data] [--raw data/raw]
-                      [--channels F7-T7,T7-P7,F8-T8,T8-P8] [--pre 600] [--post 120]
+                      [--channels F7-T7,T7-P7,F8-T8,T8-P8] [--pre 600] [--post 900]
 """
 import argparse
 import array
@@ -117,7 +117,7 @@ def main():
     ap.add_argument("--raw", default="data/raw")
     ap.add_argument("--channels", default="F7-T7,T7-P7,F8-T8,T8-P8")
     ap.add_argument("--pre", type=int, default=600)
-    ap.add_argument("--post", type=int, default=120)
+    ap.add_argument("--post", type=int, default=900)
     args = ap.parse_args()
 
     channels = args.channels.split(",")

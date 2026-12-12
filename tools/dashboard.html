@@ -183,6 +183,7 @@ footer { color:var(--ink2); font-size:14px; }
     <label class="check"><input type="checkbox" id="skip" checked> Skip to the seizure</label>
     <button id="stop">Stop</button>
     <button class="primary" id="start">Start replay</button>
+    <button id="demo" title="Plays the whole story by itself: a real seizure, then every fault">Run the demo</button>
   </div>
 </header>
 <div class="card" id="msg" role="alert"></div>
@@ -258,7 +259,7 @@ let S, dirty = true, hoverX = null;
 function reset() {
   S = { run:{running:false,speed:1}, blocks:[], spans:{detector:[],backup:[]}, pulses:[], mode:null,
         now:0, off:null, t:0, n:0, nb:0, blocked:0, clipped:0, slow:0, last:null,
-        det:null, seal:null, batt:1000, day:0, dayMax:1000, lowPct:20, alarm:{detector:0,backup:0}, gMsg:"", gUntil:0, hitUntil:0, flown:0,
+        det:null, seal:null, lastPulse:0, batt:1000, day:0, dayMax:1000, lowPct:20, alarm:{detector:0,backup:0}, gMsg:"", gUntil:0, hitUntil:0, flown:0,
         flash:{until:0,prio:0,tone:"",text:"",sub:"",n:0} };
   $("log").textContent = ""; dirty = true;
 }
@@ -332,14 +333,14 @@ function handle(m) {
   case "detector_new": S.det = "warm"; S.alarm.detector = 0; if (!S.mode) S.mode = "fallback"; say("info", "New detector connected. It must warm up before it is trusted", at); break;
   case "detect": S.alarm.detector = m.active; if (m.active) flash("warn", "Seizure detected", "The detector is asking the guardian for stimulation.", 2500, 1); span("detector", m.active, at); say("info", m.active ? "Detector sees a seizure" : "Detector: seizure pattern over", at); break;
   case "backup_detect": S.alarm.backup = m.active; span("backup", m.active, at); if (m.active) say("info", "Backup sees a seizure", at); break;
-  case "pulse": S.n++; if (m.source === "backup") S.nb++; S.pulses.push({ at, source:m.source });
+  case "pulse": S.n++; S.lastPulse = performance.now(); if (m.source === "backup") S.nb++; S.pulses.push({ at, source:m.source });
     flash("good", "Pulse allowed: " + (m.amp_ua/1000) + " mA", "Asked for by the " + m.source + ", checked by the guardian.", 1600, 0);
     fly(feed(m.source), css("--" + m.source), () => fly(wire(m.source), css("--" + m.source), () => fly("wOut", css("--" + m.source), () => { S.hitUntil = performance.now() + 700; dirty = true; later(700); })));
     say("ok", "Pulse delivered (" + (m.amp_ua/1000) + " mA), asked for by the " + m.source, at); break;
   case "guardian_start": if (m.batt !== undefined) { S.batt = m.batt; S.dayMax = m.day_max; S.lowPct = m.batt_low_pct; } break;
   case "seal": S.seal = m; break;
   case "verified": if (m.problem) { flash("bad", "The decision log was altered", m.problem, 6000, 4); say("bad", "Sealed log check failed: " + m.problem, at); }
-    else { flash("good", "Decision log intact", m.entries + " entries checked. Every seal matches the one before it.", 4000, 2); say("ok", "Sealed log checked: " + m.entries + " entries, nothing altered", at); } break;
+    else { flash("good", "Decision log intact", m.entries + " entries checked. Every seal matches the one before it.", 5000, 4); say("ok", "Sealed log checked: " + m.entries + " entries, nothing altered", at); } break;
   case "battery": S.batt = m.batt;
     if (m.low) flash("warn", "Battery low", "The first pulse for every seizure is still allowed. Follow-up pulses drop from 5 to 3.", 4500, 2);
     say(m.low ? "bad" : "info", m.low ? "Battery low (" + Math.round(m.batt/10) + "%): follow-up pulses trimmed, first pulse always allowed" : "Battery set to " + Math.round(m.batt/10) + "%", at); break;
@@ -413,7 +414,8 @@ function tiles() {
   else if (mode) { tone = "warn"; text = "Backup in charge"; sub = S.det === "warm" || !S.why ? "The " + name.toLowerCase() + " is warming up, so it is not trusted yet." : WHY[S.why] || S.why; }
   else { tone = ""; text = "Starting up"; sub = ""; }
   $("band").dataset.tone = tone; $("mode").textContent = text; $("why").textContent = sub; $("glyph").setAttribute("d", GLYPH[tone]);
-  $("liveText").textContent = run ? "Guardian, live on QNX 8.0" : "Guardian, idle";
+  $("liveText").textContent = demo.cap ? demo.cap : run ? "Guardian, live on QNX 8.0" : "Guardian, idle";
+  $("demo").textContent = demo.on ? "Stop the demo" : "Run the demo";
 
   const ms = S.slow / 1000;
   $("slow").textContent = S.slow ? ms.toFixed(2) + " ms" : "–";
@@ -465,6 +467,37 @@ function view() {
 addEventListener("hashchange", view); view();
 $("start").onclick = e => post("/start", { rec:$("rec").value, speed:+$("speed").value, detector:$("det").value, skip:$("skip").checked }, e.currentTarget);
 $("stop").onclick = e => post("/stop", {}, e.currentTarget);
+// One click plays the whole story, for recording a video. It presses the same buttons a person would.
+const demo = { on:false, cap:"" };
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function until(test, ms) { const t = performance.now(); while (demo.on && !test() && performance.now() - t < ms) await pause(100); }
+async function runDemo() {
+  const steps = [
+    ["A real seizure from a real recording", async () => { await until(() => S.n >= 1, 40000); await until(() => !S.alarm.detector && !S.alarm.backup, 20000); await pause(1500); }],
+    ["The detector tries to go around the guardian", async () => { await post("/fault", { kind:"rogue" }); await pause(5000); }],
+    ["The detector uses out-of-date brain data", async () => { await post("/fault", { kind:"stale" }); await pause(4500); }],
+    ["The detector crashes", async () => { await post("/fault", { kind:"crash" }); await until(() => S.mode !== "normal", 5000); await until(() => S.mode === "normal", 25000); await pause(2500); }],
+    ["The detector floods the guardian with requests", async () => { await post("/fault", { kind:"flood" }); await until(() => S.mode === "quarantine", 8000); await pause(4000);
+      demo.cap += ". Locked out, then it must earn trust again"; await until(() => S.mode === "normal", 30000); await pause(1500); }],
+    // the guardian's per-seizure limit resets after 30 quiet seconds, so wait for it before asking again
+    ["The detector asks for 10 times the current", async () => { await until(() => performance.now() - S.lastPulse > 31000, 31000); await post("/fault", { kind:"overdrive" }); await pause(5500); }],
+    ["The implant battery runs low", async () => { await post("/battery", { pct:15 }); await pause(5500); }],
+    ["Checking that nobody altered the decision log", async () => { await post("/verify", {}); await pause(5000); }],
+  ];
+  demo.on = true; demo.cap = "Demo: starting"; dirty = true;
+  const rec = [...$("rec").options].some(o => o.value === "chb01_03") ? "chb01_03" : $("rec").value;
+  $("rec").value = rec; $("speed").value = "5"; $("skip").checked = true; location.hash = "#live";
+  await post("/start", { rec, speed:5, detector:$("det").value, skip:true });
+  await until(() => S.run.running && S.mode === "normal", 40000);
+  for (let i = 0; i < steps.length && demo.on; i++) {
+    demo.cap = "Demo, step " + (i + 1) + " of " + steps.length + ": " + steps[i][0]; dirty = true;
+    say("info", "Demo: " + steps[i][0], S.now);
+    await steps[i][1]();
+  }
+  if (demo.on) await post("/stop", {});
+  demo.on = false; demo.cap = ""; dirty = true;
+}
+$("demo").onclick = () => { if (demo.on) { demo.on = false; demo.cap = ""; post("/stop", {}); } else runDemo(); };
 $("sealBtn").onclick = e => post("/verify", {}, e.currentTarget);
 $("battBtn").onclick = () => post("/battery", { pct:S.batt <= S.lowPct * 10 ? 100 : 15 }, null);
 $("c").onmousemove = e => { hoverX = e.offsetX; dirty = true; }; $("c").onmouseleave = () => { hoverX = null; dirty = true; };
