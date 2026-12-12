@@ -30,8 +30,8 @@ QNX Global Hackathon 2026, Robotics & Medical. Video script:
 
 > **Status, 13 December 2026.** All five processes build for QNX 8.0 and run on
 > a QEMU x86_64 guest. On recordings kept aside from training, the learned
-> detector caught 7 of 7 seizures in three patients, 2 of them in a
-> [final test](#final-test-on-untouched-recordings) run once after everything
+> detector caught 9 of 9 seizures in four patients, 4 of them in
+> [final tests](#final-test-on-untouched-recordings) run once after everything
 > was frozen. All six injected faults
 > are contained in the dashboard's demo run. Still to come: a repeated fault
 > campaign with timing statistics.
@@ -284,12 +284,42 @@ their seizures where the fixed rule missed one. The first pulse came at 3 to
 4 s, not 1 to 2 s, and the careful alarm at 9 to 17 s. False alarms move a lot
 from one stretch of hours to the next: `chb01` was four times worse on the
 untouched hours and `chb03` five times better, so no single rate here should be
-read as the rate. Seven seizures in three patients is still a small test.
+read as the rate.
 
 Reproduce: `python3 tools/train_ml.py --patient chb05 --final`, then
 `--patient chb05 --twostage`, and `--patient chb01 --fresh --twostage`.
 
-Limits: three patients, seven kept-aside seizures, scalp EEG. The 10 s gap between
+### A second round that was not adopted
+
+The same day, one attempt to cut `chb01`'s stray pulses, with the pass rule
+written down before any new data was downloaded: no missed seizure, fewer
+stray pulses on 10 more untouched `chb01` hours, and a first pulse on a fourth
+patient (`chb08`, split fixed in advance) no more than 1 s slower than under
+the frozen recipe. The change: train `chb01` on 24 h of ordinary signal instead
+of 13 h, and let leave-one-out on the training hours choose each patient's
+fast-alarm threshold (it chose 0.9 where the frozen recipe uses 0.5). A filter
+for impossible jumps was looked at and dropped before the test, because the
+false alarms on already-seen hours had the same amplitudes and steps as real
+seizures.
+
+| Scored once | Frozen recipe (**kept**) | Second round |
+| --- | --- | --- |
+| `chb01`, 10 untouched hours: careful false alarms | 2.3 per hour | 1.1 per hour |
+| `chb01`, 10 untouched hours: stray pulses | 17.3 per hour | 6.1 per hour |
+| `chb08`, 6 h, 2 seizures: caught | 2 of 2 | 2 of 2 |
+| `chb08`: first pulse after onset | 0.1 s, 7.5 s | 0.4 s, **15.1 s** |
+| `chb08`: careful alarm after onset | 12.8 s, 17.5 s | 12.8 s, 17.5 s |
+| `chb08`: stray pulses | 7.7 per hour | 2.2 per hour |
+
+It cut stray pulses to about a third and failed the speed rule: one seizure
+waited twice as long for its first pulse. A late pulse is the worse failure
+here, so the frozen version stays. The frozen column is also a second honest
+test of what ships: both `chb08` seizures caught, where the fixed rule caught
+neither (24 false alarms in the same 6 h). Reproduce the frozen column with
+`--patient chb08 --final`, `--patient chb08 --twostage` and
+`--patient chb01 --fresh2 --twostage`.
+
+Limits: four patients, nine kept-aside seizures, scalp EEG. The 10 s gap between
 early pulses was chosen after looking at the kept-aside hours (30 s left one
 `chb03` seizure waiting 12.6 s), so the two-stage rows are somewhat optimistic.
 Up to 28 stray pulses an hour is too many for a real device; each is

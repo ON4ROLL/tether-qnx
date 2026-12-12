@@ -48,11 +48,17 @@ SPLITS = {
                "chb05_01", "chb05_02", "chb05_03", "chb05_04", "chb05_05", "chb05_07"],
               ["chb05_17", "chb05_22",
                "chb05_18", "chb05_19", "chb05_20", "chb05_21"]),
+    # Fourth patient, for the second final test. Split fixed before download.
+    "chb08": (["chb08_02", "chb08_05", "chb08_11", "chb08_03", "chb08_04", "chb08_10", "chb08_12"],
+              ["chb08_13", "chb08_21", "chb08_14", "chb08_15", "chb08_16", "chb08_17"]),
 }
 # Hours never used for training, selection or any earlier scoring. These two
 # patients have no unused seizures left, so they measure false alarms only.
 FRESH = {"chb01": ["chb01_30", "chb01_31", "chb01_32", "chb01_33"],
          "chb03": ["chb03_25", "chb03_26", "chb03_27", "chb03_28"]}
+# Ten more for the second final test (--fresh2).
+FRESH2 = {"chb01": ["chb01_34", "chb01_36", "chb01_37", "chb01_38", "chb01_39", "chb01_40", "chb01_41",
+                    "chb01_42", "chb01_43", "chb01_46"]}
 TRAIN, TEST = SPLITS["chb01"]
 # The temporal chain on each side of the head. The fixed rule reads the first four.
 CHANNELS = ["F7-T7", "T7-P7", "F8-T8", "T8-P8", "FP1-F7", "P7-O1", "FP2-F8", "P8-O2"]
@@ -259,6 +265,7 @@ def main():
     ap.add_argument("--final", action="store_true", help="also score the kept-aside recordings")
     ap.add_argument("--score-only", action="store_true", help="score the weights already in common/ on the kept-aside recordings")
     ap.add_argument("--patient", default="chb01", choices=sorted(SPLITS))
+    ap.add_argument("--fresh2", action="store_true", help="score on the FRESH2 hours")
     ap.add_argument("--fresh", action="store_true", help="score on the FRESH hours instead of the kept-aside ones")
     ap.add_argument("--twostage", action="store_true", help="score the fast-trigger-then-confirm scheme on the kept-aside recordings")
     ap.add_argument("--tradeoff", action="store_true", help="print alarm delay against false alarms for a grid of settings")
@@ -269,6 +276,8 @@ def main():
     PATIENT = a.patient
     if a.fresh:
         TEST = FRESH[a.patient]
+    if a.fresh2:
+        TEST = FRESH2[a.patient]
     a.model = a.model or a.patient
     lib = build()
     if a.twostage:

@@ -31,7 +31,7 @@ UDP_PORT = int(os.environ.get("TETHER_UDP_PORT", "9000"))
 GUEST_DIR = "/data/tether"
 FAULTS = ("overdrive", "stale", "rogue", "crash", "hang", "flood")
 SPEEDS = (1, 5, 20)
-MODELS = ("chb01", "chb03", "chb05")     # patients with their own trained weights
+MODELS = ("chb01", "chb03", "chb05", "chb08")     # patients with their own trained weights
 LEAD_S = 60                     # "skip" starts this long before the seizure
 STOP_CMD = "slay -f supervisor detector guardian stim eeg >/dev/null 2>&1; rm -f /dev/shmem/tether_battery; true"
 
