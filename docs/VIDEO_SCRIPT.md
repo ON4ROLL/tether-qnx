@@ -68,16 +68,16 @@ results table in the README.
 Read the slowest decision off the banner on the day ("Worst decision") and say
 that number. It has ranged from 0.4 to 1.3 ms on the emulator.
 
-## 2:40 to 3:00. Honest limits and close
+## 2:40 to 3:00. What it is and close
 
 **Screen:** the "What is real and what is simulated" section, then the title
 card with the repository link.
 
-> "This is a research demo, not a medical device. The stimulator is simulated,
-> the data is from four patients, false alarms are still too frequent, and
-> the timings come from an emulator. What
-> Tether shows is the pattern: put the clever part in a box, and let a small,
-> simple guardian on QNX have the last word. Thank you."
+> "This is a working prototype of a safety design, not a medical device. The
+> stimulator is simulated, the data is from four patients, and the timings
+> come from an emulator. What Tether shows is the pattern: put the clever part
+> in a box, and let a small, simple guardian on QNX have the last word. Thank
+> you."
 
 ## If a take goes wrong
 
