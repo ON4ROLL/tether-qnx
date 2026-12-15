@@ -11,6 +11,7 @@
 #define TETHER_EEG_DEV         "/dev/eeg"
 #define TETHER_STIM_DEV        "/dev/stim"
 #define TETHER_FAULT_FILE      "/dev/shmem/tether_fault"
+#define TETHER_BATTERY_FILE    "/dev/shmem/tether_battery"   /* simulated fuel gauge */
 
 /* Unix identities. The stimulator serves only TETHER_UID_GUARDIAN. */
 #define TETHER_UID_GUARDIAN 200
@@ -20,9 +21,14 @@
 #define TETHER_PRIO_TRUSTED  50
 #define TETHER_PRIO_DETECTOR 10
 
+/* Longest warm-up and confirmation, in EEG blocks, of any detector the
+ * untrusted process may run. The guardian waits this long before trusting it. */
+#define DET_MAX_WARMUP  80
+#define DET_MAX_PERSIST 24
+
 /* ---- EEG stream ------------------------------------------------------ */
 #define EEG_FS       256   /* samples per second                */
-#define EEG_NCH      4     /* channels kept from the recording  */
+#define EEG_NCH      8     /* channels kept from the recording  */
 #define EEG_BLOCK    32    /* samples per block = 125 ms        */
 #define EEG_BLOCK_MS (1000 * EEG_BLOCK / EEG_FS)
 
@@ -72,9 +78,14 @@ struct stim_cmd {
 #define TMSG_HEARTBEAT 0x5402
 #define TMSG_KICK      0x5403   /* guardian -> supervisor: detector is hung */
 
+/* Set when the detector's careful alarm stands behind the request. Without
+ * it the request rests on the fast alarm alone, and the guardian allows only
+ * a single early pulse. */
+#define TREQ_CONFIRMED 1u
+
 struct tmsg_req {
     uint16_t type;             /* TMSG_STIM_REQ */
-    uint16_t zero;
+    uint16_t flags;            /* TREQ_* */
     uint32_t seq;
     uint64_t eeg_ts_ns;
     struct stim_params p;
@@ -94,7 +105,7 @@ struct tmsg_kick {
 enum tether_verdict { V_ACCEPT = 0, V_CLIP = 1, V_REJECT = 2 };
 
 enum tether_reason {
-    R_OK = 0,
+    R_NONE = 0,
     R_CLIP_AMPLITUDE,     /* amplitude reduced to the limit            */
     R_CLIP_CHARGE,        /* pulse width reduced to meet charge limit  */
     R_CLIP_DURATION,      /* burst shortened to the limit              */
@@ -104,6 +115,8 @@ enum tether_reason {
     R_EPISODE_CAP,        /* too many therapies in this episode        */
     R_DAILY_CAP,          /* daily therapy budget used up              */
     R_NOT_TRUSTED,        /* detector is in fallback or quarantine     */
+    R_BATTERY_SAVE,       /* follow-up pulse withheld: battery is low  */
+    R_UNCONFIRMED,        /* early pulse already given, seizure not confirmed */
     R_REASON_COUNT
 };
 

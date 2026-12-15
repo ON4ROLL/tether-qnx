@@ -9,13 +9,18 @@
  *    crashed detector at once.
  *  - When the detector is late, dead or misbehaving, the guardian stops
  *    trusting it and runs its own small backup detector (Simplex pattern)
- *    until the detector has proved itself healthy again.
+ *    until the detector has proved itself healthy again and has had
+ *    time to finish its warm-up (common/trust.h).
  *
- * It starts as root only to register its name, then drops to an
- * unprivileged uid. /dev/stim accepts writes from that uid alone.
+ *  - Every decision goes into a sealed log (common/seal.h): each line is
+ *    hashed together with the one before it, so later edits show.
+ *
+ * It starts as root only to register its name and open its log, then drops
+ * to an unprivileged uid. /dev/stim accepts writes from that uid alone.
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,11 +31,14 @@
 #include <sys/iomsg.h>
 #include <sys/neutrino.h>
 #include <sys/siginfo.h>
+#include <sys/stat.h>
 
 #include "../common/tether.h"
 #include "../common/rules.h"
 #include "../common/features.h"
 #include "../common/telem.h"
+#include "../common/trust.h"
+#include "../common/seal.h"
 
 #define PULSE_TICK        (_PULSE_CODE_MINAVAIL + 1)
 #define TICK_MS           25
@@ -50,37 +58,118 @@ static struct g_state st;
 static enum mode mode = M_FALLBACK;      /* nobody is trusted at start */
 static int stim_fd = -1;
 static int64_t last_hb_ms;
-static int hb_streak;
+static struct g_trust trust;             /* see common/trust.h */
+static int backup_active;                /* backup sees a seizure now */
 static int det_scoid = -1;
 static int kicked;
 static int64_t strike_ms[STRIKE_LIMIT];
 static int strike_i;
 static int64_t quarantine_until_ms;
 static uint64_t worst_decide_ns;
+static long gauge_nonce = -1;
+static int gauge_tick;
 
 static const struct stim_params BACKUP_PARAMS = { 1000, 160, 200, 100 };
+
+/* ---- Sealed decision log ---------------------------------------------
+ * The deciding thread only copies a short line into a ring. A separate
+ * low-priority thread seals and writes it, so a slow disk can never delay
+ * a decision. If the ring overflows, the next line says how many were lost. */
+#define LOG_RING 256
+#define LOG_TEXT 240
+static pthread_mutex_t log_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t log_cv = PTHREAD_COND_INITIALIZER;
+static char log_ring[LOG_RING][LOG_TEXT];
+static unsigned log_head, log_tail, log_lost;
+static int log_fd = -1;
+
+static void log_event(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void log_event(const char *fmt, ...)
+{
+    struct timespec ts;
+    va_list ap;
+    int n;
+    if (log_fd == -1) return;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    pthread_mutex_lock(&log_mu);
+    if (log_head - log_tail == LOG_RING) {
+        log_lost++;
+    } else {
+        char *line = log_ring[log_head % LOG_RING];
+        n = snprintf(line, LOG_TEXT, "\"utc\":%lld.%03ld,", (long long)ts.tv_sec, ts.tv_nsec / 1000000L);
+        va_start(ap, fmt);
+        vsnprintf(line + n, LOG_TEXT - (size_t)n, fmt, ap);
+        va_end(ap);
+        log_head++;
+        pthread_cond_signal(&log_cv);
+    }
+    pthread_mutex_unlock(&log_mu);
+}
+
+static void *log_thread(void *arg)
+{
+    char prev[SEAL_HEX] = SEAL_FIRST, seal[SEAL_HEX], text[LOG_TEXT + 64], tail[600];
+    unsigned n = 0, lost;
+    off_t end = lseek(log_fd, 0, SEEK_END);
+    ssize_t got;
+
+    (void)arg;
+    /* Carry on from the last sealed line of an earlier run. */
+    got = end > 0 ? pread(log_fd, tail, sizeof tail - 1, end > (off_t)sizeof tail - 1 ? end - (off_t)(sizeof tail - 1) : 0) : 0;
+    if (got > 0) {
+        char *p, *line = NULL, *h = NULL;
+        tail[got] = '\0';
+        for (p = tail; (p = strstr(p, "{\"n\":")) != NULL; p++) line = p;
+        if (line) h = strstr(line, ",\"h\":\"");
+        if (line && h && strlen(h) >= 6 + 64 && sscanf(line, "{\"n\":%u", &n) == 1)
+            memcpy(prev, h + 6, 64);
+    }
+    for (;;) {
+        char body[LOG_TEXT];
+        int len, idle;
+        pthread_mutex_lock(&log_mu);
+        while (log_head == log_tail) pthread_cond_wait(&log_cv, &log_mu);
+        memcpy(body, log_ring[log_tail % LOG_RING], sizeof body);
+        log_tail++;
+        lost = log_lost;
+        log_lost = 0;
+        idle = log_head == log_tail;
+        pthread_mutex_unlock(&log_mu);
+
+        if (lost) len = snprintf(text, sizeof text, "{\"n\":%u,%s,\"lost\":%u", ++n, body, lost);
+        else      len = snprintf(text, sizeof text, "{\"n\":%u,%s", ++n, body);
+        seal_line(prev, text, seal);
+        memcpy(prev, seal, sizeof prev);
+        len += snprintf(text + len, sizeof text - (size_t)len, ",\"h\":\"%s\"}\n", seal);
+        if (write(log_fd, text, (size_t)len) != (ssize_t)len)
+            telem(1, "\"ev\":\"error\",\"what\":\"log write\",\"errno\":%d", errno);
+        if (idle) telem(0, "\"ev\":\"seal\",\"n\":%u,\"h\":\"%.12s\"", n, seal);
+    }
+    return NULL;
+}
 
 static void set_mode(enum mode m, const char *why)
 {
     if (mode == m) return;
     telem(1, "\"ev\":\"mode\",\"from\":\"%s\",\"to\":\"%s\",\"why\":\"%s\"",
           mode_name[mode], mode_name[m], why);
+    log_event("\"ev\":\"mode\",\"to\":\"%s\",\"why\":\"%s\"", mode_name[m], why);
     mode = m;
-    hb_streak = 0;
+    g_trust_lost(&trust);
 }
 
 /* Check one request and, if allowed, command the stimulator.
  * Call with mu held. t0 is when the request arrived. */
-static void decide(const struct stim_params *req, uint64_t eeg_ts_ns, int source,
+static void decide(const struct stim_params *req, uint64_t eeg_ts_ns, int source, int confirmed,
                    uint64_t t0, struct tmsg_reply *rep)
 {
-    enum tether_reason reason = R_OK;
+    enum tether_reason reason = R_NONE;
     enum tether_verdict v;
     struct stim_params out;
     uint64_t now = now_ns(), t1;
     int64_t age_ms = eeg_ts_ns <= now ? (int64_t)((now - eeg_ts_ns) / 1000000u) : -1;
 
-    v = g_evaluate(&lim, &st, req, age_ms, (int64_t)(now / 1000000u), &out, &reason);
+    v = g_evaluate_req(&lim, &st, req, confirmed, age_ms, (int64_t)(now / 1000000u), &out, &reason);
     if (v != V_REJECT) {
         struct stim_cmd cmd;
         cmd.magic = STIM_MAGIC;
@@ -95,14 +184,45 @@ static void decide(const struct stim_params *req, uint64_t eeg_ts_ns, int source
     rep->verdict = v;
     rep->reason = reason;
     rep->granted = out;
-    telem(1, "\"ev\":\"verdict\",\"source\":\"%s\",\"verdict\":\"%s\",\"reason\":\"%s\","
+    log_event("\"ev\":\"decision\",\"src\":\"%s\",\"conf\":%d,\"verdict\":\"%s\",\"reason\":\"%s\","
+              "\"asked\":[%u,%u,%u,%u],\"gave\":[%u,%u,%u,%u],\"batt\":%u",
+              source == STIM_SRC_BACKUP ? "backup" : "detector", confirmed, tether_verdict_str(v),
+              tether_reason_str(reason), req->amp_ua, req->pw_us, req->freq_hz, req->dur_ms,
+              out.amp_ua, out.pw_us, out.freq_hz, out.dur_ms, g_battery_permille(&lim, &st));
+    telem(1, "\"ev\":\"verdict\",\"source\":\"%s\",\"conf\":%d,\"verdict\":\"%s\",\"reason\":\"%s\","
              "\"req_amp_ua\":%u,\"amp_ua\":%u,\"pw_us\":%u,\"dur_ms\":%u,"
-             "\"eeg_age_ms\":%lld,\"decide_us\":%llu,\"worst_decide_us\":%llu",
-          source == STIM_SRC_BACKUP ? "backup" : "detector",
+             "\"eeg_age_ms\":%lld,\"decide_us\":%llu,\"worst_decide_us\":%llu,"
+             "\"batt\":%u,\"day\":%u,\"day_max\":%u",
+          source == STIM_SRC_BACKUP ? "backup" : "detector", confirmed,
           tether_verdict_str(v), tether_reason_str(reason),
           req->amp_ua, out.amp_ua, out.pw_us, out.dur_ms, (long long)age_ms,
           (unsigned long long)((t1 - t0) / 1000u),
-          (unsigned long long)(worst_decide_ns / 1000u));
+          (unsigned long long)(worst_decide_ns / 1000u),
+          g_battery_permille(&lim, &st), st.day_count, lim.day_max);
+}
+
+/* The simulated fuel gauge: a file holding "<percent> <nonce>". Only root
+ * may own it, so the detector cannot fake a low battery to cut therapy.
+ * Call with mu held. */
+static void read_gauge(void)
+{
+    char buf[32];
+    struct stat sb;
+    unsigned pct;
+    long nonce;
+    ssize_t n;
+    int fd = open(TETHER_BATTERY_FILE, O_RDONLY);
+    if (fd == -1) return;
+    n = fstat(fd, &sb) == 0 && sb.st_uid == 0 ? read(fd, buf, sizeof buf - 1) : -1;
+    close(fd);
+    if (n <= 0) return;
+    buf[n] = '\0';
+    if (sscanf(buf, "%u %ld", &pct, &nonce) != 2 || nonce == gauge_nonce) return;
+    gauge_nonce = nonce;
+    g_battery_set(&lim, &st, pct);
+    telem(1, "\"ev\":\"battery\",\"batt\":%u,\"low\":%d", g_battery_permille(&lim, &st),
+          g_battery_low(&lim, &st));
+    log_event("\"ev\":\"battery\",\"batt\":%u", g_battery_permille(&lim, &st));
 }
 
 /* A detector that keeps sending bad requests is locked out. mu held. */
@@ -132,8 +252,11 @@ static void on_request(rcvid_t rcvid, const struct tmsg_req *rq, uint64_t t0)
         telem(1, "\"ev\":\"verdict\",\"source\":\"detector\",\"verdict\":\"REJECT\","
                  "\"reason\":\"not_trusted\",\"req_amp_ua\":%u,\"mode\":\"%s\"",
               rq->p.amp_ua, mode_name[mode]);
+        log_event("\"ev\":\"decision\",\"src\":\"detector\",\"verdict\":\"REJECT\",\"reason\":\"not_trusted\","
+                  "\"asked\":[%u,%u,%u,%u],\"gave\":[0,0,0,0],\"batt\":%u",
+                  rq->p.amp_ua, rq->p.pw_us, rq->p.freq_hz, rq->p.dur_ms, g_battery_permille(&lim, &st));
     } else {
-        decide(&rq->p, rq->eeg_ts_ns, STIM_SRC_DETECTOR, t0, &rep);
+        decide(&rq->p, rq->eeg_ts_ns, STIM_SRC_DETECTOR, (rq->flags & TREQ_CONFIRMED) != 0, t0, &rep);
         if (rep.verdict != V_ACCEPT) strike((int64_t)(t0 / 1000000u));
     }
     pthread_mutex_unlock(&mu);
@@ -143,11 +266,16 @@ static void on_request(rcvid_t rcvid, const struct tmsg_req *rq, uint64_t t0)
 static void on_heartbeat(rcvid_t rcvid, int scoid)
 {
     pthread_mutex_lock(&mu);
+    if (scoid != det_scoid) {               /* a new process: not warmed up */
+        g_trust_new_detector(&trust);
+        det_scoid = scoid;
+        telem(1, "\"ev\":\"detector_new\",\"warmup_blocks\":%d", trust.need_blocks);
+    }
     last_hb_ms = now_ms();
-    det_scoid = scoid;
     kicked = 0;
-    if (mode == M_FALLBACK && ++hb_streak >= HB_TRUST_STREAK)
-        set_mode(M_NORMAL, "detector healthy");
+    g_trust_heartbeat(&trust);
+    if (mode == M_FALLBACK && g_trust_ready(&trust, backup_active))
+        set_mode(M_NORMAL, "detector healthy and warmed up");
     pthread_mutex_unlock(&mu);
     MsgReply(rcvid, EOK, NULL, 0);
 }
@@ -176,6 +304,7 @@ static void on_tick(void)
         set_mode(M_FALLBACK, "heartbeat deadline missed");
     if (mode == M_QUARANTINE && now >= quarantine_until_ms)
         set_mode(M_FALLBACK, "quarantine over");
+    if (++gauge_tick >= 500 / TICK_MS) { gauge_tick = 0; read_gauge(); }
     if (det_scoid != -1 && !kicked && now - last_hb_ms > HB_HANG_KICK_MS) {
         kicked = 1;
         do_kick = 1;
@@ -220,6 +349,10 @@ static void *backup_thread(void *arg)
             continue;
         }
         active = det_push(&det, &b);
+        pthread_mutex_lock(&mu);
+        backup_active = active;
+        g_trust_eeg_block(&trust);
+        pthread_mutex_unlock(&mu);
         if (active != was_active) {
             telem(1, "\"ev\":\"backup_detect\",\"active\":%d,\"ll_ratio\":%.2f", active, det.ll_ratio);
             was_active = active;
@@ -230,9 +363,9 @@ static void *backup_thread(void *arg)
         pthread_mutex_lock(&mu);
         if (mode != M_NORMAL && !capped) {
             int64_t now = now_ms();
-            if (st.last_therapy_ms < 0 || now - st.last_therapy_ms >= (int64_t)lim.min_gap_ms) {
+            if (st.last_pulse_ms < 0 || now - st.last_pulse_ms >= (int64_t)lim.min_gap_ms) {
                 struct tmsg_reply rep;
-                decide(&BACKUP_PARAMS, b.ts_ns, STIM_SRC_BACKUP, now_ns(), &rep);
+                decide(&BACKUP_PARAMS, b.ts_ns, STIM_SRC_BACKUP, 1, now_ns(), &rep);
                 if (rep.verdict == V_REJECT) capped = 1;   /* budget used: stay quiet */
             }
         }
@@ -256,13 +389,19 @@ int main(void)
     struct itimerspec its;
     struct sched_param sp;
     pthread_attr_t pa;
+    struct det_config dc;
     pthread_t tid;
+    const char *log_path = getenv("TETHER_LOG");
     timer_t timer;
     int coid, i;
 
     telem_init("guardian");
     g_limits_default(&lim);
     g_state_init(&st);
+    /* Warm-up plus the blocks needed to confirm an event, so the detector
+     * can already act on whatever is happening when it takes over. */
+    det_config_default(&dc);
+    g_trust_init(&trust, DET_MAX_WARMUP + DET_MAX_PERSIST, HB_TRUST_STREAK);
 
     sp.sched_priority = TETHER_PRIO_TRUSTED;
     pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
@@ -270,6 +409,8 @@ int main(void)
     /* Registering a name needs privilege; nothing after this does. */
     att = name_attach(NULL, TETHER_GUARDIAN_NAME, 0);
     if (att == NULL) { perror("name_attach"); return 1; }
+    if (log_path && (log_fd = open(log_path, O_RDWR | O_CREAT | O_APPEND, 0644)) == -1)
+        perror(log_path);
     if (getuid() == 0 &&
         (setgid(TETHER_UID_GUARDIAN) != 0 || setuid(TETHER_UID_GUARDIAN) != 0)) {
         perror("drop privileges");
@@ -298,10 +439,19 @@ int main(void)
     pthread_attr_setschedpolicy(&pa, SCHED_FIFO);
     pthread_attr_setschedparam(&pa, &sp);
     if (pthread_create(&tid, &pa, backup_thread, NULL) != 0) { perror("pthread_create"); return 1; }
+    if (log_fd != -1) {
+        sp.sched_priority = TETHER_PRIO_DETECTOR;      /* never ahead of a decision */
+        pthread_attr_setschedparam(&pa, &sp);
+        if (pthread_create(&tid, &pa, log_thread, NULL) != 0) { perror("pthread_create"); return 1; }
+        log_event("\"ev\":\"start\",\"amp_max_ua\":%u,\"episode_max\":%u,\"day_max\":%u",
+                  lim.amp_max_ua, lim.episode_max, lim.day_max);
+    }
 
     telem(1, "\"ev\":\"guardian_start\",\"uid\":%d,\"amp_max_ua\":%u,\"min_gap_ms\":%u,"
-             "\"episode_max\":%u,\"day_max\":%u,\"stale_ms\":%u",
-          (int)getuid(), lim.amp_max_ua, lim.min_gap_ms, lim.episode_max, lim.day_max, lim.stale_ms);
+             "\"episode_max\":%u,\"day_max\":%u,\"stale_ms\":%u,\"batt\":%u,"
+             "\"batt_low_pct\":%u,\"episode_max_low\":%u",
+          (int)getuid(), lim.amp_max_ua, lim.min_gap_ms, lim.episode_max, lim.day_max, lim.stale_ms,
+          g_battery_permille(&lim, &st), lim.batt_low_pct, lim.episode_max_low);
 
     for (;;) {
         rcvid_t rcvid = MsgReceive(att->chid, &msg, sizeof msg, &info);

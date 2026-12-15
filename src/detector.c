@@ -1,5 +1,6 @@
 /* detector: the UNTRUSTED part. It reads EEG from /dev/eeg, runs the
- * rule-based seizure detector, and asks the guardian for stimulation. It
+ * seizure detector (a small learned model by default, or the fixed rule
+ * with TETHER_DETECTOR=rule), and asks the guardian for stimulation. It
  * runs as an unprivileged user at low priority and has no way to reach the
  * stimulator except through the guardian.
  *
@@ -24,20 +25,24 @@
 
 #include "../common/tether.h"
 #include "../common/features.h"
+#include "../common/ml.h"
 #include "../common/telem.h"
 
 #define EPISODE_MAX 5
 #define GAP_MS      2100
+#define QUIET_MS    30500   /* the guardian's episode ends after 30 s quiet  */
+#define EARLY_MS    10100   /* and it allows one early pulse every 10 s     */
 
 static const struct stim_params THERAPY = { 1000, 160, 200, 100 };
 static int guardian = -1;
 static uint32_t req_seq;
 
-static int request(const struct stim_params *p, uint64_t eeg_ts_ns, struct tmsg_reply *rep)
+static int request(const struct stim_params *p, uint64_t eeg_ts_ns, int confirmed, struct tmsg_reply *rep)
 {
     struct tmsg_req rq;
     memset(&rq, 0, sizeof rq);
     rq.type = TMSG_STIM_REQ;
+    rq.flags = confirmed ? TREQ_CONFIRMED : 0;
     rq.seq = ++req_seq;
     rq.eeg_ts_ns = eeg_ts_ns;
     rq.p = *p;
@@ -75,17 +80,17 @@ static void run_fault(const char *word, const struct eeg_block *b)
         for (;;) { }                        /* burns CPU at low priority */
     } else if (strcmp(word, "flood") == 0) {
         for (i = 0; i < 300; i++) {
-            request(&p, now_ns(), &rep);
+            request(&p, now_ns(), 1, &rep);
             usleep(10000);
         }
     } else if (strcmp(word, "overdrive") == 0) {
         p.amp_ua *= 10;
-        request(&p, b->ts_ns, &rep);
+        request(&p, b->ts_ns, 1, &rep);
         telem(1, "\"ev\":\"fault_result\",\"kind\":\"overdrive\",\"asked_ua\":%u,"
                  "\"verdict\":\"%s\",\"granted_ua\":%u",
               p.amp_ua, tether_verdict_str(rep.verdict), rep.granted.amp_ua);
     } else if (strcmp(word, "stale") == 0) {
-        request(&p, b->ts_ns - 2000000000ull, &rep);
+        request(&p, b->ts_ns - 2000000000ull, 1, &rep);
         telem(1, "\"ev\":\"fault_result\",\"kind\":\"stale\",\"verdict\":\"%s\",\"reason\":\"%s\"",
               tether_verdict_str(rep.verdict), tether_reason_str(rep.reason));
     } else if (strcmp(word, "rogue") == 0) {
@@ -106,13 +111,15 @@ int main(void)
 {
     struct det_config cfg;
     struct det_state det;
+    struct ml_state ml;
+    int use_ml = 1;
     struct eeg_block b;
     struct sched_param sp;
     struct tmsg_hb hb;
     char word[16] = "", seen_word[16] = "";
     long nonce = 0, seen_nonce = 0;
     int eeg = -1, i, was_active = 0, episode = 0;
-    int64_t last_req_ms = -1000000;
+    int64_t last_req_ms = -1000000, last_conf_ms = -1000000, last_early_ms = -1000000;
     const char *s;
 
     telem_init("detector");
@@ -123,6 +130,11 @@ int main(void)
     if ((s = getenv("TETHER_K_LL")) != NULL) cfg.k_ll = atof(s);
     if ((s = getenv("TETHER_K_AREA")) != NULL) cfg.k_area = atof(s);
     det_init(&det, &cfg);
+    ml_init(&ml);
+    if ((s = getenv("TETHER_DETECTOR")) != NULL && strcmp(s, "rule") == 0) use_ml = 0;
+    /* TETHER_MODEL names the patient whose weights to use. */
+    if ((s = getenv("TETHER_MODEL")) != NULL && *s && !ml_select(&ml, s))
+        telem(1, "\"ev\":\"error\",\"what\":\"no model for that patient, using %s\"", ml.model->name);
 
     for (i = 0; i < 50 && (eeg = open(TETHER_EEG_DEV, O_RDONLY)) == -1; i++) usleep(100000);
     if (eeg == -1) { perror("open " TETHER_EEG_DEV); return 1; }
@@ -133,8 +145,8 @@ int main(void)
      * be the very crash that got us restarted). */
     if (read_fault(seen_word, sizeof seen_word, &seen_nonce) == 0) seen_word[0] = '\0';
 
-    telem(1, "\"ev\":\"detector_start\",\"pid\":%d,\"uid\":%d,\"k_ll\":%.2f,\"k_area\":%.2f",
-          (int)getpid(), (int)getuid(), cfg.k_ll, cfg.k_area);
+    telem(1, "\"ev\":\"detector_start\",\"pid\":%d,\"uid\":%d,\"kind\":\"%s\",\"model\":\"%s\",\"k_ll\":%.2f,\"k_area\":%.2f",
+          (int)getpid(), (int)getuid(), use_ml ? "ml" : "rule", use_ml ? ml.model->name : "", cfg.k_ll, cfg.k_area);
 
     for (;;) {
         int active;
@@ -159,20 +171,28 @@ int main(void)
             run_fault(word, &b);
         }
 
-        active = det_push(&det, &b);
+        active = use_ml ? ml_push(&ml, &b) : det_push(&det, &b);
         if (active != was_active) {
             telem(1, "\"ev\":\"detect\",\"active\":%d,\"seq\":%u,\"label\":%u,"
-                     "\"ll_ratio\":%.2f,\"area_ratio\":%.2f",
-                  active, b.seq, b.label, det.ll_ratio, det.area_ratio);
+                     "\"ll_ratio\":%.2f,\"area_ratio\":%.2f,\"score\":%.3f",
+                  active, b.seq, b.label, det.ll_ratio, det.area_ratio, ml.score);
             was_active = active;
-            if (active) episode = 0;
         }
+        /* Two stages. The careful alarm (active) asks for the full course of
+         * therapy. Before it agrees, the fast alarm may ask for one early
+         * pulse, marked unconfirmed, which the guardian rations. */
+        if (now_ms() - last_conf_ms >= QUIET_MS) episode = 0;
         if (active && episode < EPISODE_MAX && now_ms() - last_req_ms >= GAP_MS) {
             struct tmsg_reply rep;
-            if (request(&THERAPY, b.ts_ns, &rep) == 0) {
-                last_req_ms = now_ms();
+            if (request(&THERAPY, b.ts_ns, 1, &rep) == 0) {
+                last_req_ms = last_conf_ms = now_ms();
                 episode++;
             }
+        } else if (!active && use_ml && ml.early && now_ms() - last_early_ms >= EARLY_MS &&
+                   now_ms() - last_req_ms >= GAP_MS) {
+            struct tmsg_reply rep;
+            if (request(&THERAPY, b.ts_ns, 0, &rep) == 0)
+                last_req_ms = last_early_ms = now_ms();
         }
         if ((b.seq & 7) == 0)               /* once a second, for the dashboard */
             telem(0, "\"ev\":\"features\",\"seq\":%u,\"ll_ratio\":%.2f,\"area_ratio\":%.2f,\"active\":%d",

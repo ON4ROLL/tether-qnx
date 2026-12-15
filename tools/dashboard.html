@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tether: live safety guardian on QNX</title>
+<meta name="description" content="Live view of Tether, a QNX 8.0 safety guardian between a seizure detector and a simulated brain stimulator.">
+<meta name="theme-color" content="#0e1113">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%2314181b'/%3E%3Cpath d='M4 12h4l2-6 4 12 2-6h4' fill='none' stroke='%23e9ecee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root { color-scheme: light dark;
+  --page:#eef0f1; --surface:#ffffff; --raised:#f5f6f7; --ink:#14181b; --ink2:#4d555a; --line:#d7dbde;
+  --detector:#257de0; --seizure:#f47230; --backup:#00b894; --action:#1b64be;
+  --good:#0aac23; --warning:#c98a00; --critical:#dc3c3d;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px;
+  --r-sm:4px; --r-md:6px; --r-lg:10px;
+  --sans:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Cascadia Code",Consolas,ui-monospace,monospace; }
+@media (prefers-color-scheme: dark) { :root {
+  --page:#0b0d0f; --surface:#13171a; --raised:#1b2024; --ink:#f2f4f5; --ink2:#b6bec4; --line:#2a3238;
+  --detector:#338ced; --seizure:#e76624; --backup:#00a888; --action:#6aabf1; --warning:#fbb315; --critical:#ef5350; } }
+* { box-sizing:border-box; }
+html,body { margin:0; }
+body { background:var(--page); color:var(--ink); font:16px/1.5 var(--sans); -webkit-font-smoothing:antialiased; }
+.skip { position:absolute; left:-999px; top:8px; background:var(--ink); color:var(--surface); padding:8px 12px; border-radius:var(--r-sm); z-index:5; }
+.skip:focus { left:16px; }
+main { max-width:none; margin:0; padding:var(--s4) var(--s6) var(--s6); display:grid; gap:var(--s4); }
+@keyframes enter { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+main > * { animation:enter .5s cubic-bezier(.2,.7,.2,1) both; }
+main > :nth-child(2) { animation-delay:.06s; } main > :nth-child(3) { animation-delay:.12s; } main > :nth-child(n+4) { animation-delay:.18s; }
+body[data-view="live"] .v-how, body[data-view="how"] .v-live { display:none; }
+
+header { display:flex; flex-wrap:wrap; gap:var(--s3) var(--s5); align-items:center; justify-content:space-between; }
+.brand { display:flex; align-items:center; gap:var(--s3); }
+.mark { width:40px; height:40px; border-radius:var(--r-lg); background:var(--ink); color:var(--surface); display:grid; place-items:center; flex:none; }
+h1 { font:650 22px/1.2 var(--display); letter-spacing:-.01em; margin:0; }
+h2 { font:600 18px/1.3 var(--display); margin:0; }
+nav { display:flex; gap:var(--s1); margin-left:var(--s4); background:var(--surface); border:1px solid var(--line); border-radius:var(--r-md); padding:3px; }
+nav a { color:var(--ink2); text-decoration:none; font-size:15px; font-weight:500; padding:8px 14px; border-radius:var(--r-sm); transition:background .12s ease, color .12s ease; }
+nav a:hover { color:var(--ink); } nav a[aria-current="page"] { background:var(--ink); color:var(--surface); }
+.controls { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s3); align-items:end; }
+.field { display:grid; gap:2px; font-size:14px; font-weight:500; color:var(--ink2); }
+.check { display:flex; align-items:center; gap:var(--s2); min-height:44px; font-size:15px; color:var(--ink); }
+.check input { width:18px; height:18px; accent-color:var(--action); margin:0; }
+select,button { font:500 15px/1.2 var(--sans); color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:var(--r-md); padding:0 var(--s4); min-height:44px; }
+select { padding-right:var(--s2); }
+button { cursor:pointer; transition:transform .12s ease, border-color .12s ease, background .12s ease; }
+button:hover:not(:disabled) { border-color:var(--ink2); transform:translateY(-1px); }
+button:active:not(:disabled) { transform:translateY(0) scale(.98); }
+button:disabled { opacity:.4; cursor:default; }
+button.primary { background:var(--ink); color:var(--surface); border-color:var(--ink); font-weight:600; padding:0 var(--s5); }
+:focus-visible { outline:2px solid var(--action); outline-offset:2px; }
+.card { background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); padding:var(--s5); min-width:0; }
+#msg:empty { display:none; } #msg { border-left:4px solid var(--critical); padding:var(--s3) var(--s5); }
+
+/* the banner: one giant live sentence, the whole band takes the state's colour */
+.band { --tone:var(--ink2); display:flex; align-items:center; gap:var(--s5); padding:clamp(12px, 2.4vh, 24px) var(--s6); border-radius:var(--r-lg); border:2px solid color-mix(in srgb, var(--tone) 70%, var(--line));
+  background:color-mix(in srgb, var(--tone) 24%, var(--surface)); }
+.band[data-tone="good"] { --tone:var(--good); } .band[data-tone="warn"] { --tone:var(--warning); } .band[data-tone="bad"] { --tone:var(--critical); }
+.band .shield { flex:none; width:clamp(52px, 9vh, 76px); height:clamp(52px, 9vh, 76px); border-radius:50%; display:grid; place-items:center; background:var(--tone); color:var(--surface); }
+@keyframes thump { 0% { box-shadow:0 0 0 0 color-mix(in srgb, var(--tone) 80%, transparent); } 100% { box-shadow:0 0 0 18px transparent; } }
+.band.thump { animation:thump .6s ease-out; }
+.band .eyebrow { display:flex; align-items:center; gap:var(--s2); font-size:15px; font-weight:600; color:var(--ink); opacity:.85; }
+.band .eyebrow i { width:10px; height:10px; border-radius:50%; background:var(--tone); box-shadow:0 0 0 4px color-mix(in srgb, var(--tone) 30%, transparent); }
+.band .say { font:700 clamp(28px, min(3.2vw, 6.4vh), 54px)/1.08 var(--display); letter-spacing:-.03em; margin:2px 0 var(--s1); }
+.band .why { font-size:17px; color:var(--ink); opacity:.85; min-height:26px; }
+
+.stage { display:grid; grid-template-columns:minmax(0,1fr) clamp(380px, 30vw, 620px); gap:var(--s4); align-items:start; }
+.col { display:grid; gap:var(--s4); min-width:0; }
+.cardhead { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:var(--s2) var(--s4); margin-bottom:var(--s3); }
+.cardhead span { color:var(--ink2); font:15px var(--mono); }
+.plot { position:relative; } canvas { position:absolute; inset:0; width:100%; height:100%; }
+.tip { position:absolute; pointer-events:none; background:var(--ink); color:var(--surface); font:14px var(--mono); padding:4px 8px; border-radius:var(--r-sm); white-space:nowrap; display:none; }
+.note { color:var(--ink2); font-size:15px; margin:var(--s3) 0 0; } .note:empty { display:none; }
+
+/* loud fault buttons */
+.faults { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s2); }
+.faults button { text-align:left; padding:6px var(--s3); min-height:clamp(54px, 8.5vh, 70px); font-size:16px; font-weight:600;
+  border:2px solid var(--critical); background:color-mix(in srgb, var(--critical) 9%, var(--surface)); }
+.faults button:hover:not(:disabled) { border-color:var(--critical); background:var(--critical); color:#fff; }
+.faults button:hover:not(:disabled) small { color:#fff; }
+.faults small { display:block; color:var(--ink2); font-size:14px; font-weight:400; margin-top:2px; }
+@keyframes fire { 0% { box-shadow:0 0 0 0 color-mix(in srgb, var(--critical) 70%, transparent); } 100% { box-shadow:0 0 0 16px transparent; } }
+.faults button.fired { animation:fire .6s ease-out 2; background:var(--critical); color:#fff; } .faults button.fired small { color:#fff; }
+
+/* numbers that say why they matter */
+.band > div:nth-child(2) { flex:1; min-width:0; }
+.stats { display:flex; gap:clamp(24px, 2.5vw, 56px); flex:none; }
+.stat { width:clamp(168px, 12vw, 260px); }
+.stat .v { font:650 clamp(24px, min(2.2vw, 4.6vh), 34px)/1.1 var(--display); letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+.stat .k { font-size:14px; line-height:1.35; color:var(--ink); opacity:.85; }
+.meter { height:6px; border-radius:99px; background:color-mix(in srgb, var(--ink) 14%, transparent); overflow:hidden; margin-top:6px; }
+.meter i { display:block; height:100%; width:0; border-radius:99px; background:var(--good); transition:width .3s ease; }
+#battStat[data-low="true"] .v { color:var(--warning); } #battStat[data-low="true"] .meter i { background:var(--warning); }
+.sealrow { display:flex; align-items:center; gap:var(--s2); font-size:13px; color:var(--ink2); font-variant-numeric:tabular-nums; } .sealrow .mini { margin-top:0; }
+.mini { margin-top:6px; min-height:28px; padding:0 10px; font-size:13px; border-radius:6px; }
+.disc { margin:0; font-size:14px; color:var(--ink2); line-height:1.2; }
+.logcard { display:flex; flex-direction:column; }
+.log { height:260px; overflow:auto; scrollbar-width:thin; }
+.plot { height:420px; }
+table { width:100%; border-collapse:collapse; }
+td { padding:9px 12px 9px 0; border-bottom:1px solid var(--line); vertical-align:top; font-size:16px; }
+td:first-child { color:var(--ink2); white-space:nowrap; font:15px/1.6 var(--mono); width:64px; padding-left:var(--s2); }
+td.i { width:28px; font-weight:700; } .ok { color:var(--good); } .bad { color:var(--critical); } .info { color:var(--ink2); }
+#log tr:first-child td { animation:enter .25s ease both; }
+@keyframes hl { 0%,60% { background:color-mix(in srgb, var(--critical) 38%, transparent); } 100% { background:transparent; } }
+#log tr.hl td { animation:hl 2.2s ease-out both; font-weight:600; }
+
+/* the pipeline page */
+.how { display:grid; grid-template-columns:minmax(0,7fr) minmax(0,5fr); gap:var(--s4); align-items:start; }
+#flow { display:block; width:100%; height:auto; max-height:max(320px, calc(100vh - 360px)); }
+#flow text { font-family:var(--sans); fill:var(--ink); }
+#flow .t { font-size:19px; font-weight:600; } #flow .st { font-size:16.5px; fill:var(--ink2); } #flow .tag { font-size:15px; font-weight:500; fill:var(--ink2); }
+#flow .node { transition:opacity .25s ease; }
+#flow .node rect { fill:var(--raised); stroke:var(--line); stroke-width:1.5; transition:stroke .25s ease, fill .25s ease; }
+#flow .wire { fill:none; stroke:var(--line); stroke-width:2.5; transition:stroke .25s ease, opacity .25s ease; }
+#flow[data-live="true"] .feed { stroke:var(--ink2); stroke-dasharray:3 7; animation:feed 1s linear infinite; }
+@keyframes feed { to { stroke-dashoffset:-20; } }
+#flow[data-path="detector"] #wDet, #flow[data-path="detector"] #wOut { stroke:var(--detector); }
+#flow[data-path="backup"] #wBak, #flow[data-path="backup"] #wOut { stroke:var(--backup); stroke-width:4; }
+#flow[data-path="detector"] #nDet rect { stroke:var(--detector); stroke-width:2.5; }
+#flow[data-path="backup"] #nBak rect { stroke:var(--backup); stroke-width:2.5; fill:color-mix(in srgb, var(--backup) 14%, var(--raised)); }
+#flow[data-det="locked"] #nDet rect, #flow[data-det="silent"] #nDet rect { stroke:var(--critical); stroke-dasharray:5 4; fill:color-mix(in srgb, var(--critical) 10%, var(--raised)); }
+#flow[data-det="dead"] #nDet { opacity:.4; } #flow[data-det="dead"] #nDet rect { stroke:var(--ink2); stroke-dasharray:5 4; }
+#flow[data-det="dead"] #wDet, #flow[data-det="locked"] #wDet, #flow[data-det="silent"] #wDet, #flow[data-det="dead"] #wEegDet { opacity:.3; }
+#flow .alarm rect { fill:color-mix(in srgb, var(--seizure) 24%, var(--raised)); }
+#flow #nGua.no rect { stroke:var(--critical); stroke-width:3; fill:color-mix(in srgb, var(--critical) 22%, var(--raised)); }
+#flow #nStm.hit rect { stroke:var(--good); stroke-width:3; fill:color-mix(in srgb, var(--good) 22%, var(--raised)); }
+#flow #rogue { opacity:0; transition:opacity .2s ease; } #flow #rogue.show { opacity:1; }
+#flow #rogue path { fill:none; stroke:var(--critical); stroke-width:2.5; stroke-dasharray:6 5; }
+#flow #rogue text { fill:var(--critical); font-size:16px; font-weight:600; }
+#flow .zone { fill:none; stroke:var(--ink2); stroke-dasharray:2 6; opacity:.6; }
+@keyframes stop { 0%,100% { r:7px; opacity:1; } 50% { r:14px; opacity:.35; } }
+#flow circle.stop { animation:stop .3s ease 3; }
+.how ol { margin:0; padding-left:20px; display:grid; gap:var(--s3); } .how li { padding-left:4px; }
+footer { color:var(--ink2); font-size:14px; }
+@media (max-width:1100px) { .stage, .how { grid-template-columns:minmax(0,1fr); } .band { flex-wrap:wrap; } .stats { flex-wrap:wrap; } }
+/* a laptop screen: the live page is exactly one screen, nothing scrolls but the log */
+@media (min-width:1101px) and (min-height:540px) {
+  body[data-view="live"] { overflow:hidden; }
+  body[data-view="live"] main { height:100vh; height:100dvh; display:flex; flex-direction:column; gap:var(--s3); padding:var(--s3) var(--s5); }
+  body[data-view="live"] .stage { flex:1; min-height:0; align-items:stretch; gap:var(--s3); }
+  body[data-view="live"] .card { padding:var(--s4) var(--s5); }
+  body[data-view="live"] .chart { display:flex; flex-direction:column; min-height:0; }
+  body[data-view="live"] .plot { flex:1; min-height:0; height:auto; }
+  body[data-view="live"] .side { display:flex; flex-direction:column; gap:var(--s3); min-height:0; }
+  body[data-view="live"] .logcard { flex:1; min-height:0; }
+  body[data-view="live"] .log { flex:1; min-height:0; height:auto; }
+  body[data-view="live"] footer { display:none; }
+  body[data-view="live"] .note { margin-top:var(--s2); }
+}
+@media (min-width:1101px) and (min-height:540px) and (max-height:720px) {
+  body[data-view="live"] .faults { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  body[data-view="live"] .faults small, body[data-view="live"] .disc { display:none; }
+  body[data-view="live"] .faults button { min-height:44px; font-size:15px; }
+  body[data-view="live"] .band .why { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  body[data-view="live"] .cardhead { margin-bottom:var(--s2); }
+  body[data-view="live"] .stats { gap:var(--s4); } body[data-view="live"] .stat { width:132px; }
+  body[data-view="live"] .stat .k { font-size:12px; line-height:1.25; } body[data-view="live"] .stat .v { font-size:22px; }
+  body[data-view="live"] .band .say { font-size:28px; } body[data-view="live"] .band { padding:10px var(--s5); gap:var(--s4); }
+  body[data-view="live"] .mini { min-height:24px; margin-top:4px; }
+  body[data-view="live"] .field { grid-auto-flow:column; align-items:center; gap:var(--s2); }
+  body[data-view="live"] select, body[data-view="live"] header button { min-height:40px; padding:0 var(--s3); }
+}
+@media (max-width:640px) { main { padding:var(--s4); } nav { margin-left:0; } .field, select, .controls button { width:100%; } .band { padding:var(--s5); gap:var(--s4); } .band .shield { width:52px; height:52px; } .band .shield svg { width:28px; height:28px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation:none !important; transition:none !important; } }
+</style>
+</head>
+<body data-view="live">
+<a class="skip" href="#plot">Skip to the live view</a>
+<main>
+<header>
+  <div class="brand">
+    <span class="mark" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg></span>
+    <div><h1>Tether</h1><p class="disc">Research demo, not a medical device</p></div>
+    <nav aria-label="Pages"><a href="#live" id="tabLive">Live</a><a href="#how" id="tabHow">How it works</a></nav>
+  </div>
+  <div class="controls" role="group" aria-label="Replay controls">
+    <label class="field">Recording <select id="rec"></select></label>
+    <label class="field">Detector <select id="det"><option value="ml">Small AI model</option><option value="rule">Fixed rules</option></select></label>
+    <label class="field">Speed <select id="speed"></select></label>
+    <label class="check"><input type="checkbox" id="skip" checked> Skip to the seizure</label>
+    <button id="stop">Stop</button>
+    <button class="primary" id="start">Start replay</button>
+    <button id="demo" title="Plays the whole story by itself: a real seizure, then every fault">Run the demo</button>
+  </div>
+</header>
+<div class="card" id="msg" role="alert"></div>
+<section class="band" id="band" aria-label="Guardian status">
+  <span class="shield" aria-hidden="true"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.6-3.2 7.9-8 9-4.800-1.1-8-4.400-8-9V6l8-3z"/><path id="glyph" d="M8.500 12l2.500 2.500 4.500-5"/></svg></span>
+  <div>
+    <div class="eyebrow"><i></i><span id="liveText">Idle</span></div>
+    <div class="say" id="mode" role="status">Ready when you are</div>
+    <div class="why" id="why">Choose a recording and press Start replay.</div>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="v" id="slow">–</div><div class="k" id="slowK">worst guardian decision</div><div class="meter" role="img" aria-label="Share of the 125 ms used"><i id="slowBar"></i></div></div>
+    <div class="stat"><div class="v" id="blocked">0</div><div class="k" id="blocked2">unsafe requests stopped</div></div>
+    <div class="stat"><div class="v" id="pulses">0</div><div class="k" id="pulses2">pulses delivered, 5 at most per seizure</div></div>
+    <div class="stat" id="battStat"><div class="v" id="batt">100%</div><div class="k" id="battK">implant battery, simulated</div><div class="meter" role="img" aria-label="Battery level"><i id="battBar"></i></div><button class="mini" id="battBtn" type="button">Set to 15%</button></div>
+  </div>
+</section>
+<section class="stage v-live">
+  <div class="card chart" id="plot">
+    <div class="cardhead"><h2>Brain waves, one EEG channel</h2><span id="clock"></span></div>
+    <div class="plot"><canvas id="c" role="img" aria-label="Scrolling EEG trace with rows for the marked seizure, detector alarm, backup alarm and pulses"></canvas><div class="tip" id="tip"></div></div>
+    <p class="note" id="speedNote"></p>
+  </div>
+  <div class="col side">
+    <div class="card"><div class="cardhead"><h2>Break the detector on purpose</h2></div><div class="faults"></div></div>
+    <div class="card logcard"><div class="cardhead"><h2>What happened</h2><span class="sealrow"><span id="seal">Sealed log</span><button class="mini" id="sealBtn" type="button">Check the seals</button></span></div><div class="log"><table><tbody id="log"></tbody></table></div></div>
+  </div>
+</section>
+<section class="how v-how">
+  <div class="card"><div class="cardhead"><h2>How a pulse gets through</h2></div>
+    <svg id="flow" viewBox="0 0 720 336" role="img" aria-label="Brain signal feeds the untrusted detector and the trusted backup detector. Both can only ask the guardian, which alone can reach the stimulator.">
+        <rect class="zone" x="166" y="178" width="548" height="152" rx="10"/>
+        <text class="tag" x="702" y="318" text-anchor="end">Trusted, high priority</text>
+        <text class="tag" x="180" y="22">Untrusted, low priority</text>
+        <path class="wire feed" id="wEegDet" d="M124,167 C156,167 148,74 180,74"/>
+        <path class="wire feed" id="wEegBak" d="M124,167 C156,167 148,246 180,246"/>
+        <path class="wire" id="wDet" d="M352,74 C394,74 368,228 408,228"/>
+        <path class="wire" id="wBak" d="M352,250 L408,250"/>
+        <path class="wire" id="wOut" d="M552,240 L580,240"/>
+        <g id="rogue"><path id="wRogue" d="M352,56 C520,26 646,60 646,198"/><text x="520" y="30" text-anchor="middle">Blocked by QNX permissions</text></g>
+        <g class="node" id="nEeg"><rect x="8" y="132" width="116" height="70" rx="8"/><text class="t" x="20" y="162">Brain signal</text><text class="st" x="20" y="185">256 a second</text></g>
+        <g class="node" id="nDet"><rect x="180" y="36" width="172" height="76" rx="8"/><text class="t" x="194" y="68">Detector</text><text class="st" id="sDet" x="194" y="92">Idle</text></g>
+        <g class="node" id="nBak"><rect x="180" y="208" width="172" height="76" rx="8"/><text class="t" x="194" y="240">Backup detector</text><text class="st" id="sBak" x="194" y="264">Idle</text></g>
+        <g class="node" id="nGua"><rect x="408" y="198" width="144" height="86" rx="8"/><text class="t" x="422" y="232">Guardian</text><text class="st" id="sGua" x="422" y="256">Idle</text></g>
+        <g class="node" id="nStm"><rect x="580" y="198" width="132" height="86" rx="8"/><text class="t" x="594" y="232">Stimulator</text><text class="st" id="sStm" x="594" y="256">Simulated</text></g>
+        <g id="dots"></g>
+      </svg>
+  </div>
+  <div class="col">
+    <div class="card"><div class="cardhead"><h2>Break the detector on purpose</h2></div><div class="faults"></div></div>
+    <div class="card"><ol>
+      <li>The detector is untrusted. It can only ask the guardian for a pulse.</li>
+      <li>The guardian checks every ask against fixed limits, then decides.</li>
+      <li>Only the guardian can reach the stimulator. QNX enforces that.</li>
+      <li>If the detector crashes, freezes or misbehaves, the backup takes over.</li>
+    </ol></div>
+  </div>
+</section>
+<footer>Research demo in an emulator, not a medical device. EEG: CHB-MIT Scalp EEG Database, PhysioNet.</footer>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const FAULTS = [["crash","Crash it","The program dies"],["hang","Freeze it","It stops answering"],
+  ["overdrive","Ask for 10x current","Far too strong"],["flood","Flood requests","100 a second"],
+  ["stale","Use old data","2 seconds out of date"],["rogue","Bypass the guardian","Go straight to the stimulator"]];
+const REASON = { clip_amplitude:"current too high", clip_charge:"too much charge", clip_duration:"burst too long",
+  bad_params:"invalid settings", stale_eeg:"brain data too old", min_gap:"too soon after the last pulse",
+  episode_cap:"limit for this episode reached", battery_save:"battery low, so follow-up pulses are trimmed", unconfirmed:"seizure not confirmed, and an early pulse was just given", daily_cap:"daily limit reached", not_trusted:"detector not trusted right now" };
+const UNSEEN = ["chb01_21", "chb01_26", "chb03_34", "chb03_35", "chb03_36"];   // kept aside in tools/train_ml.py
+const WINDOW = 30, BLOCK = 0.125;          // seconds of EEG shown, seconds per block
+let S, dirty = true, hoverX = null;
+
+function reset() {
+  S = { run:{running:false,speed:1}, blocks:[], spans:{detector:[],backup:[]}, pulses:[], mode:null,
+        now:0, off:null, t:0, n:0, nb:0, blocked:0, clipped:0, slow:0, last:null,
+        det:null, seal:null, lastPulse:0, batt:1000, day:0, dayMax:1000, lowPct:20, alarm:{detector:0,backup:0}, gMsg:"", gUntil:0, hitUntil:0, flown:0,
+        flash:{until:0,prio:0,tone:"",text:"",sub:"",n:0} };
+  $("log").textContent = ""; dirty = true;
+}
+const eegTime = t => S.blocks.length ? S.now + Math.max(0, (t - S.t) / 1000 * S.run.speed) : S.now;
+const clock = s => Math.floor(s/60) + ":" + String(Math.floor(s%60)).padStart(2,"0");
+
+function say(kind, text, at) {
+  const key = kind + text, body = $("log");
+  if (S.last && S.last.key === key) { S.last.n++; S.last.cell.textContent = text + "  (x" + S.last.n + ")"; return; }
+  const tr = document.createElement("tr");
+  const icon = { ok:"✓", bad:"✕", info:"•" }[kind];
+  for (const [cls, txt] of [["", clock(at)], ["i " + kind, icon], ["", text]]) {
+    const td = document.createElement("td"); td.className = cls; td.textContent = txt; tr.append(td);
+  }
+  body.prepend(tr); S.last = { key, n:1, cell:tr.lastChild };
+  while (body.children.length > 200) body.lastChild.remove();
+}
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function fly(id, color, then, hold) {       // a dot travelling along one wire
+  const path = $(id); if (still || !path) { then && then(); return; }
+  const len = path.getTotalLength(), dot = document.createElementNS("http://www.w3.org/2000/svg", "circle"), t0 = performance.now();
+  dot.setAttribute("r", 7); dot.style.fill = color; $("dots").append(dot);
+  (function step(now) {
+    const k = Math.min(1, (now - t0) / 340), q = path.getPointAtLength(len * k);
+    dot.setAttribute("cx", q.x); dot.setAttribute("cy", q.y);
+    if (k < 1) requestAnimationFrame(step);
+    else if (hold) { dot.classList.add("stop"); setTimeout(() => dot.remove(), 900); then && then(); }
+    else { dot.remove(); then && then(); }
+  })(t0);
+}
+const feed = source => source === "backup" ? "wEegBak" : "wEegDet";
+// the banner's short-lived headline; a quieter message never replaces a louder one still showing
+function flash(tone, text, sub, ms, prio) {
+  const now = performance.now(), f = S.flash;
+  if (now < f.until && prio < f.prio) return;
+  const same = now < f.until && f.text === text;
+  S.flash = { until:now + ms, prio, tone, text, sub, n:same ? f.n + 1 : 1 };
+  if (!same && prio >= 2 && !still) { const b = $("band"); b.classList.remove("thump"); void b.offsetWidth; b.classList.add("thump"); }
+  later(ms);
+}
+const wire = source => source === "backup" ? "wBak" : "wDet";
+const later = ms => setTimeout(() => dirty = true, ms + 30);
+function refuse(text) { S.gMsg = text; S.gUntil = performance.now() + 1600; later(1600); }
+function span(who, active, at) {
+  const a = S.spans[who], open = a.length && a[a.length-1][1] === null;
+  if (active && !open) a.push([at, null]); else if (!active && open) a[a.length-1][1] = at;
+}
+function handle(m) {
+  dirty = true;
+  if (m.ev === "run") { if (m.running) reset(); S.run = m; if (!m.running) { S.mode = null; say("info", "Replay stopped", S.now); } return; }
+  const at = m.t === undefined ? S.now : eegTime(m.t);
+  switch (m.ev) {
+  case "eeg":
+    if (S.off === null) S.off = m.pos / 256 - m.seq * BLOCK;
+    S.now = (m.seq + 1) * BLOCK + S.off; S.t = m.t;
+    S.blocks.push({ at:m.seq * BLOCK + S.off, label:m.label, uv:m.uv });
+    while (S.blocks.length && S.blocks[0].at < S.now - WINDOW - 1) S.blocks.shift();
+    break;
+  case "mode":
+    S.mode = m.to; S.why = m.why;
+    S.det = m.to === "normal" ? "ok" : m.to === "quarantine" ? "locked" : S.det === "ok" ? "silent" : S.det === "locked" ? "warm" : S.det;
+    if (m.to === "normal") flash("good", "Detector trusted again", "It has warmed up and is answering on time.", 2500, 1);
+    else if (m.to === "quarantine") flash("bad", "Detector locked out", "Too many bad requests. The backup is in charge for 10 seconds.", 4500, 4);
+    else if (m.why === "quarantine over") flash("warn", "Lock-out over", "The detector must warm up again before it is trusted.", 3000, 2);
+    else if (S.n || S.blocks.length > 100) flash("warn", "Backup took over", { "detector process died":"The detector crashed.", "heartbeat deadline missed":"The detector stopped answering within 300 ms." }[m.why] || m.why, 4500, 3);
+    if (m.to === "normal") say("ok", "Detector is healthy and warmed up, so it takes over", at);
+    else if (m.to === "quarantine") say("bad", "Detector locked out for 10 seconds: " + m.why, at);
+    else say("bad", "Backup takes over: " + m.why, at);
+    break;
+  case "detector_start": say("info", m.kind === "ml" ? "Detector started: small AI model trained on patient " + m.model : "Detector started: fixed rules", at); break;
+  case "detector_new": S.det = "warm"; S.alarm.detector = 0; if (!S.mode) S.mode = "fallback"; say("info", "New detector connected. It must warm up before it is trusted", at); break;
+  case "detect": S.alarm.detector = m.active; if (m.active) flash("warn", "Seizure detected", "The detector is asking the guardian for stimulation.", 2500, 1); span("detector", m.active, at); say("info", m.active ? "Detector confirms a seizure: full treatment allowed" : "Detector: seizure pattern over", at); break;
+  case "backup_detect": S.alarm.backup = m.active; span("backup", m.active, at); if (m.active) say("info", "Backup sees a seizure", at); break;
+  case "pulse": S.n++; S.lastPulse = performance.now(); if (m.source === "backup") S.nb++; S.pulses.push({ at, source:m.source });
+    flash("good", "Pulse allowed: " + (m.amp_ua/1000) + " mA", "Asked for by the " + m.source + ", checked by the guardian.", 1600, 0);
+    fly(feed(m.source), css("--" + m.source), () => fly(wire(m.source), css("--" + m.source), () => fly("wOut", css("--" + m.source), () => { S.hitUntil = performance.now() + 700; dirty = true; later(700); })));
+    say("ok", "Pulse delivered (" + (m.amp_ua/1000) + " mA), asked for by the " + m.source, at); break;
+  case "guardian_start": if (m.batt !== undefined) { S.batt = m.batt; S.dayMax = m.day_max; S.lowPct = m.batt_low_pct; } break;
+  case "seal": S.seal = m; break;
+  case "verified": if (m.problem) { flash("bad", "The decision log was altered", m.problem, 6000, 4); say("bad", "Sealed log check failed: " + m.problem, at); }
+    else { flash("good", "Decision log intact", m.entries + " entries checked. Every seal matches the one before it.", 5000, 4); say("ok", "Sealed log checked: " + m.entries + " entries, nothing altered", at); } break;
+  case "battery": S.batt = m.batt;
+    if (m.low) flash("warn", "Battery low", "The first pulse for every seizure is still allowed. Follow-up pulses drop from 5 to 3.", 4500, 2);
+    say(m.low ? "bad" : "info", m.low ? "Battery low (" + Math.round(m.batt/10) + "%): follow-up pulses trimmed, first pulse always allowed" : "Battery set to " + Math.round(m.batt/10) + "%", at); break;
+  case "verdict":
+    if (m.conf === 0 && m.verdict !== "REJECT") { flash("warn", "Early pulse on the fast alarm", "One small pulse now. More only if the careful check confirms a seizure.", 2500, 1); say("info", "Fast alarm: one early pulse allowed, not confirmed yet", at); }
+    if (m.batt !== undefined) { S.batt = m.batt; S.day = m.day; S.dayMax = m.day_max; }
+    if (m.decide_us !== undefined) S.slow = Math.max(S.slow, m.decide_us);
+    if (m.verdict === "REJECT") { S.blocked++;
+      if (performance.now() - S.flown > 140) { S.flown = performance.now(); fly(feed(m.source), css("--critical"), () => fly(wire(m.source), css("--critical"), () => { refuse("Refused"); dirty = true; }, true)); }
+      flash("bad", "Guardian blocked a request", "Reason: " + (REASON[m.reason] || m.reason) + ".", 3500, 3); say("bad", "Guardian refused the " + m.source + ": " + (REASON[m.reason] || m.reason), at); }
+    if (m.verdict === "CLIP") { S.clipped++; refuse("Cut to the limit"); flash("warn", "Guardian cut " + (m.req_amp_ua/1000) + " mA down to " + (m.amp_ua/1000) + " mA", "The detector asked for more current than the limit allows.", 4500, 3); say("bad", "Guardian cut a " + (m.req_amp_ua/1000) + " mA request to " + (m.amp_ua/1000) + " mA: " + (REASON[m.reason] || m.reason), at); }
+    break;
+  case "fault": setTimeout(() => { const row = $("log").firstChild; if (row) row.classList.add("hl"); }, 0); say("info", "Fault triggered: " + ((FAULTS.find(f => f[0] === m.kind) || [])[1] || m.kind), at); break;
+  case "fault_result": if (m.kind === "rogue") { if (m.open !== "ok") flash("bad", "QNX blocked a bypass", "The detector tried to reach the stimulator directly. Permission denied.", 4500, 4);
+      $("rogue").classList.add("show"); setTimeout(() => $("rogue").classList.remove("show"), 3500); }
+    if (m.kind === "rogue") say(m.open === "ok" && m.write === "ok" ? "bad" : "ok", "Direct access to the stimulator: " + (m.open === "ok" ? m.write : m.open), at); break;
+  case "kill_hung": flash("warn", "Frozen detector stopped", "The supervisor killed it and is starting a fresh one.", 3500, 2);
+  case "kill_hung_": say("info", "Supervisor stops the frozen detector", at); break;
+  case "died": if (S.run.running) { if (m.name === "detector") { S.det = "dead"; S.alarm.detector = 0; } span(m.name === "detector" ? "detector" : "backup", 0, at); say("bad", "The " + m.name + " program died and is being restarted", at); } break;
+  case "eeg_loop": say("info", "Recording starts again", at); break;
+  }
+}
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function geometry(w, h) { return { l:136, r:w - 8, top:8, h:h - 128, lanes:h - 112, lane:22 }; }
+function draw() {
+  const c = $("c"), w = c.clientWidth, h = c.clientHeight, d = devicePixelRatio || 1;
+  if (c.width !== Math.round(w*d) || c.height !== Math.round(h*d)) { c.width = Math.round(w*d); c.height = Math.round(h*d); }
+  const g = c.getContext("2d"); g.setTransform(d,0,0,d,0,0); g.clearRect(0,0,w,h);
+  const G = geometry(w, h), t0 = Math.max(0, S.now - WINDOW), X = t => G.l + (t - t0) / WINDOW * (G.r - G.l);
+  const ink2 = css("--ink2"), line = css("--line"), range = 400, mid = G.top + G.h/2, Y = v => mid - Math.max(-range, Math.min(range, v)) / range * G.h/2;
+  g.font = "14px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif"; g.lineWidth = 1; g.textBaseline = "middle";
+  for (const v of G.h < 170 ? [-400,0,400] : [-400,-200,0,200,400]) { g.strokeStyle = line; g.beginPath(); g.moveTo(G.l,Y(v)); g.lineTo(G.r,Y(v)); g.stroke();
+    g.fillStyle = ink2; g.textAlign = "right"; g.fillText(v === 400 ? "400 µV" : String(v), G.l-8, Y(v) + (v === 400 ? 5 : v === -400 ? -5 : 0)); }
+  g.save(); g.beginPath(); g.rect(G.l, 0, G.r-G.l, h); g.clip();
+  g.strokeStyle = css("--ink"); g.lineWidth = 1.5; g.lineJoin = "round"; g.beginPath(); let pen = false;
+  for (const b of S.blocks) b.uv.forEach((v,i) => { const x = X(b.at + i*BLOCK/b.uv.length), y = Y(v); pen ? g.lineTo(x,y) : g.moveTo(x,y); pen = true; });
+  g.stroke();
+  const bar = (row, a, b, col) => { g.fillStyle = col; g.beginPath(); g.roundRect(X(a), G.lanes + row*G.lane + 6, Math.max(2, X(b)-X(a)), 12, 4); g.fill();
+    if (row === 0) { g.globalAlpha = .2; g.fillRect(X(a), G.top, X(b)-X(a), G.h); g.globalAlpha = 1; } };
+  let s = null; for (const b of S.blocks) { if (b.label && s === null) s = b.at; if (!b.label && s !== null) { bar(0,s,b.at,css("--seizure")); s = null; } }
+  if (s !== null) bar(0, s, S.now, css("--seizure"));
+  for (const [row, who] of [[1,"detector"],[2,"backup"]]) for (const [a,b] of S.spans[who]) bar(row, a, b === null ? S.now : b, css("--" + who));
+  for (const p of S.pulses) { g.fillStyle = css("--" + p.source); g.fillRect(X(p.at)-2, G.lanes + 3*G.lane + 4, 4, 16);
+    g.globalAlpha = .35; g.fillRect(X(p.at)-.5, G.top, 1, G.h); g.globalAlpha = 1; }
+  g.restore();
+  g.textAlign = "right"; g.fillStyle = css("--ink");
+  ["Marked seizure","Detector alarm","Backup alarm","Pulses"].forEach((n,i) => g.fillText(n, G.l-10, G.lanes + i*G.lane + 12));
+  g.fillStyle = ink2; g.textAlign = "center";
+  for (let t = Math.ceil(t0/5)*5; t <= t0 + WINDOW; t += 5) { const x = X(t); if (x > G.l + 10 && x < G.r - 14) g.fillText(clock(t), x, h - 9); }
+  const tip = $("tip");
+  if (hoverX !== null && hoverX >= G.l && hoverX <= G.r && S.blocks.length) {
+    const t = t0 + (hoverX - G.l) / (G.r - G.l) * WINDOW, b = S.blocks.find(b => t >= b.at && t < b.at + BLOCK);
+    g.strokeStyle = ink2; g.lineWidth = 1; g.beginPath(); g.moveTo(hoverX, G.top); g.lineTo(hoverX, G.lanes + 4*G.lane); g.stroke();
+    if (b) { const v = b.uv[Math.min(b.uv.length-1, Math.floor((t-b.at)/BLOCK*b.uv.length))];
+      tip.textContent = clock(t) + "   " + v + " µV" + (b.label ? "   in marked seizure" : ""); tip.style.display = "block";
+      tip.style.left = Math.min(hoverX + 10, w - tip.offsetWidth - 4) + "px"; tip.style.top = "12px"; } else tip.style.display = "none";
+  } else tip.style.display = "none";
+}
+const GLYPH = { good:"M8.5 12l2.5 2.5 4.5-5", warn:"M12 8v5M12 16v.5", bad:"M9 9l6 6M15 9l-6 6", "":"M8.5 12h7" };
+function tiles() {
+  const run = S.run.running, now = performance.now(), ai = S.run.detector !== "rule";
+  const name = ai ? "AI detector" : "Rule detector", mode = run ? S.mode : null, f = S.flash;
+  const WHY = { "detector process died":"The detector crashed. The supervisor is restarting it.",
+    "heartbeat deadline missed":"The detector stopped answering within 300 ms.",
+    "detector misbehaving":"Too many bad requests. It is shut out for 10 seconds.",
+    "quarantine over":"The lock-out ended. The detector must warm up again before it is trusted." };
+  let tone, text, sub;
+  if (!run) { tone = ""; text = "Ready when you are"; sub = "Choose a recording and press Start replay."; }
+  else if (now < f.until) { tone = f.tone; text = f.text + (f.n > 1 ? " (x" + f.n + ")" : ""); sub = f.sub; }
+  else if (mode === "normal") { tone = "good"; text = name + " in charge"; sub = "It can only ask. The guardian checks every request before a pulse is allowed."; }
+  else if (mode === "quarantine") { tone = "bad"; text = "Detector locked out"; sub = WHY["detector misbehaving"]; }
+  else if (mode) { tone = "warn"; text = "Backup in charge"; sub = S.det === "warm" || !S.why ? "The " + name.toLowerCase() + " is warming up, so it is not trusted yet." : WHY[S.why] || S.why; }
+  else { tone = ""; text = "Starting up"; sub = ""; }
+  $("band").dataset.tone = tone; $("mode").textContent = text; $("why").textContent = sub; $("glyph").setAttribute("d", GLYPH[tone]);
+  $("liveText").textContent = demo.cap ? demo.cap : run ? "Guardian, live on QNX 8.0" : "Guardian, idle";
+  $("demo").textContent = demo.on ? "Stop the demo" : "Run the demo";
+
+  const ms = S.slow / 1000;
+  $("slow").textContent = S.slow ? ms.toFixed(2) + " ms" : "–";
+  $("slowK").textContent = S.slow ? "worst guardian decision, " + (ms / 125 * 100).toFixed(1) + "% of its 125 ms" : "worst guardian decision";
+  $("slowBar").style.width = S.slow ? Math.max(2, ms / 125 * 100) + "%" : "0";
+  $("blocked").textContent = S.blocked + S.clipped;
+  $("blocked2").textContent = "unsafe requests stopped" + (S.blocked || S.clipped ? ": " + S.blocked + " refused, " + S.clipped + " cut" : "");
+  $("pulses").textContent = S.n;
+  $("pulses2").textContent = S.n ? "pulses delivered: " + (S.n - S.nb) + " detector, " + S.nb + " backup. Today " + S.day + " of " + S.dayMax : "pulses delivered, 5 at most per seizure";
+  const low = S.batt <= S.lowPct * 10;
+  $("batt").textContent = (S.batt / 10).toFixed(S.batt % 10 ? 1 : 0) + "%"; $("battBar").style.width = S.batt / 10 + "%"; $("battStat").dataset.low = low;
+  $("battK").textContent = low ? "battery low: 3 pulses per seizure, replace soon" : "implant battery, simulated";
+  $("battBtn").textContent = low ? "Set to full" : "Set to 15%"; $("battBtn").disabled = !run || !S.blocks.length;
+  $("seal").textContent = S.seal ? "Sealed log: " + S.seal.n + " entries, seal " + S.seal.h.slice(0, 8) : "Sealed log";
+  $("clock").textContent = S.blocks.length ? clock(S.now) + " into the recording" : "";
+  $("speedNote").textContent = run && S.run.speed > 1 ? "Playing " + S.run.speed + "x faster than real life, so fewer pulses fit in. Use 1x for timing results." : "";
+  $("stop").disabled = !run; document.querySelectorAll(".faults button").forEach(b => b.disabled = !run || !S.blocks.length);
+
+  const flow = $("flow"); flow.dataset.live = run && S.blocks.length > 0;
+  flow.dataset.path = !mode ? "" : mode === "normal" ? "detector" : "backup";
+  flow.dataset.det = !run ? "" : mode === "quarantine" && S.det !== "dead" ? "locked" : S.det || "";
+  $("sDet").textContent = !run ? (ai ? "Small AI model" : "Fixed rules") : S.det === "dead" ? "Restarting…" : mode === "quarantine" ? "Locked out"
+    : S.det === "silent" ? "Not answering" : S.det === "ok" ? (S.alarm.detector ? "Sees a seizure" : "Trusted, watching") : "Warming up";
+  $("sBak").textContent = !run ? "Fixed rules" : S.alarm.backup ? "Sees a seizure" : mode === "normal" ? "Standing by" : "In charge";
+  $("nDet").classList.toggle("alarm", !!(run && S.alarm.detector)); $("nBak").classList.toggle("alarm", !!(run && S.alarm.backup));
+  $("nGua").classList.toggle("no", now < S.gUntil); $("sGua").textContent = now < S.gUntil ? S.gMsg : run ? "Checks every ask" : "Fixed limits";
+  $("nStm").classList.toggle("hit", now < S.hitUntil); $("sStm").textContent = run ? S.n + (S.n === 1 ? " pulse" : " pulses") : "Simulated";
+}
+function frame() { if (dirty) { dirty = false; tiles(); draw(); } requestAnimationFrame(frame); }
+
+async function post(path, body, btn) {
+  $("msg").textContent = ""; if (btn) btn.disabled = true;
+  try {
+    const r = await fetch(path, { method:"POST", headers:{ "X-Tether":"1", "Content-Type":"application/json" }, body:JSON.stringify(body || {}) });
+    if (!r.ok) $("msg").textContent = "That didn't work: " + ((await r.json()).error || r.status);
+  } catch (e) { $("msg").textContent = "The dashboard program isn't answering. Is it still running in Ubuntu?"; }
+  if (btn) btn.disabled = false; dirty = true;
+}
+for (const box of document.querySelectorAll(".faults")) for (const [kind, name, hint] of FAULTS) {
+  const b = document.createElement("button"), s = document.createElement("small");
+  b.append(name); s.textContent = hint; b.append(s); box.append(b);
+  b.onclick = () => { b.classList.remove("fired"); void b.offsetWidth; b.classList.add("fired"); setTimeout(() => b.classList.remove("fired"), 1300); post("/fault", { kind }, null); };
+}
+function view() {
+  const v = location.hash === "#how" ? "how" : "live"; document.body.dataset.view = v; dirty = true;
+  $("tabLive").toggleAttribute("aria-current", v === "live"); $("tabHow").toggleAttribute("aria-current", v === "how");
+  for (const t of [$("tabLive"), $("tabHow")]) if (t.hasAttribute("aria-current")) t.setAttribute("aria-current", "page");
+}
+addEventListener("hashchange", view); view();
+$("start").onclick = e => post("/start", { rec:$("rec").value, speed:+$("speed").value, detector:$("det").value, skip:$("skip").checked }, e.currentTarget);
+$("stop").onclick = e => post("/stop", {}, e.currentTarget);
+// One click plays the whole story, for recording a video. It presses the same buttons a person would.
+const demo = { on:false, cap:"" };
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function until(test, ms) { const t = performance.now(); while (demo.on && !test() && performance.now() - t < ms) await pause(100); }
+async function runDemo() {
+  const steps = [
+    ["A real seizure the model has never seen", async () => { await until(() => S.n >= 1, 40000); demo.cap += ". One early pulse, then full treatment once confirmed";
+      await until(() => S.alarm.detector, 8000); await until(() => !S.alarm.detector && !S.alarm.backup, 20000); await pause(1500); }],
+    ["The detector tries to go around the guardian", async () => { await post("/fault", { kind:"rogue" }); await pause(5000); }],
+    ["The detector uses out-of-date brain data", async () => { await post("/fault", { kind:"stale" }); await pause(4500); }],
+    ["The detector crashes", async () => { await post("/fault", { kind:"crash" }); await until(() => S.mode !== "normal", 5000); await until(() => S.mode === "normal", 25000); await pause(2500); }],
+    ["The detector floods the guardian with requests", async () => { await post("/fault", { kind:"flood" }); await until(() => S.mode === "quarantine", 8000); await pause(4000);
+      demo.cap += ". Locked out, then it must earn trust again"; await until(() => S.mode === "normal", 30000); await pause(1500); }],
+    // the guardian's per-seizure limit resets after 30 quiet seconds, so wait for it before asking again
+    ["The detector asks for 10 times the current", async () => { await until(() => performance.now() - S.lastPulse > 31000, 31000); await post("/fault", { kind:"overdrive" }); await pause(5500); }],
+    ["The implant battery runs low", async () => { await post("/battery", { pct:15 }); await pause(5500); }],
+    ["Checking that nobody altered the decision log", async () => { await post("/verify", {}); await pause(5000); }],
+  ];
+  demo.on = true; demo.cap = "Demo: starting"; dirty = true;
+  const rec = [...$("rec").options].some(o => o.value === "chb01_21") ? "chb01_21" : $("rec").value;
+  $("rec").value = rec; $("speed").value = "5"; $("skip").checked = true; location.hash = "#live";
+  await post("/start", { rec, speed:5, detector:$("det").value, skip:true });
+  await until(() => S.run.running && S.mode === "normal", 40000);
+  for (let i = 0; i < steps.length && demo.on; i++) {
+    demo.cap = "Demo, step " + (i + 1) + " of " + steps.length + ": " + steps[i][0]; dirty = true;
+    say("info", "Demo: " + steps[i][0], S.now);
+    await steps[i][1]();
+  }
+  if (demo.on) await post("/stop", {});
+  demo.on = false; demo.cap = ""; dirty = true;
+}
+$("demo").onclick = () => { if (demo.on) { demo.on = false; demo.cap = ""; post("/stop", {}); } else runDemo(); };
+$("sealBtn").onclick = e => post("/verify", {}, e.currentTarget);
+$("battBtn").onclick = () => post("/battery", { pct:S.batt <= S.lowPct * 10 ? 100 : 15 }, null);
+$("c").onmousemove = e => { hoverX = e.offsetX; dirty = true; }; $("c").onmouseleave = () => { hoverX = null; dirty = true; };
+addEventListener("resize", () => dirty = true); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => dirty = true);
+
+reset();
+fetch("/info").then(r => r.json()).then(i => {
+  // recordings the models never saw in training come first
+  const label = n => n === "synth" ? "Made-up test signal" : "Patient " + (n.startsWith("chb03") ? 2 : 1) + ": " + n + (UNSEEN.includes(n) ? ", new to the model" : ", used in training");
+  for (const n of [...i.recordings].sort((a, b) => UNSEEN.includes(b) - UNSEEN.includes(a) || a.localeCompare(b))) $("rec").add(new Option(label(n), n));
+  for (const s of i.speeds) $("speed").add(new Option(s === 1 ? "1x (real time)" : s + "x", s));
+  $("speed").value = i.run.speed; $("det").value = i.run.detector; if (i.run.rec) $("rec").value = i.run.rec;
+});
+const es = new EventSource("/events"); let fresh = true;
+es.onopen = () => fresh = true;
+es.onmessage = e => { const b = JSON.parse(e.data); if (fresh && b.length) { reset(); fresh = false; } b.forEach(handle); };
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

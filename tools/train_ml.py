@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""Train the small seizure detector in common/ml.c and compare it with the rule.
+
+Protocol, fixed before any model was trained:
+  * TRAIN recordings choose everything (network settings, threshold, persistence)
+    by leaving one recording out at a time.
+  * TEST recordings are later in time, never used for any choice, and scored
+    once with --final.
+  * Full recordings are used, not just clips around seizures, so false alarms
+    are counted over hours of ordinary EEG.
+  * An alarm that starts from the marked onset to 10 s after the marked end is a
+    hit. Any other alarm is false. The rule is scored by its own C code.
+
+Needs numpy and a C compiler.
+
+Each patient has their own weights, in common/ml_weights_<patient>.h.
+--patient picks whose recordings to train on and whose weights to write.
+
+usage: train_ml.py [--patient chb01] [--final] [--score-only [--model chb01]]
+"""
+import argparse
+import ctypes as C
+import itertools
+import os
+import subprocess
+import sys
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from prep_chbmit import parse_summary, read_edf
+
+# Per patient: (TRAIN, TEST). Seizure recordings first, then seizure-free
+# hours. TEST is later in time than TRAIN.
+SPLITS = {
+    "chb01": (["chb01_03", "chb01_04", "chb01_15", "chb01_16", "chb01_18",
+               "chb01_01", "chb01_02", "chb01_05", "chb01_06", "chb01_07", "chb01_08", "chb01_09", "chb01_10"],
+              ["chb01_21", "chb01_26",
+               "chb01_22", "chb01_23", "chb01_24", "chb01_25", "chb01_27", "chb01_29"]),
+    "chb03": (["chb03_01", "chb03_02", "chb03_03", "chb03_04",
+               "chb03_05", "chb03_06", "chb03_07", "chb03_08", "chb03_09", "chb03_10"],
+              ["chb03_34", "chb03_35", "chb03_36",
+               "chb03_30", "chb03_31", "chb03_32", "chb03_33"]),
+    # Added after everything else was frozen (tag frozen-2026-12-13), split
+    # fixed before any of it was downloaded, scored once.
+    "chb05": (["chb05_06", "chb05_13", "chb05_16",
+               "chb05_01", "chb05_02", "chb05_03", "chb05_04", "chb05_05", "chb05_07"],
+              ["chb05_17", "chb05_22",
+               "chb05_18", "chb05_19", "chb05_20", "chb05_21"]),
+    # Fourth patient, for the second final test. Split fixed before download.
+    "chb08": (["chb08_02", "chb08_05", "chb08_11", "chb08_03", "chb08_04", "chb08_10", "chb08_12"],
+              ["chb08_13", "chb08_21", "chb08_14", "chb08_15", "chb08_16", "chb08_17"]),
+}
+# Hours never used for training, selection or any earlier scoring. These two
+# patients have no unused seizures left, so they measure false alarms only.
+FRESH = {"chb01": ["chb01_30", "chb01_31", "chb01_32", "chb01_33"],
+         "chb03": ["chb03_25", "chb03_26", "chb03_27", "chb03_28"]}
+# Ten more for the second final test (--fresh2).
+FRESH2 = {"chb01": ["chb01_34", "chb01_36", "chb01_37", "chb01_38", "chb01_39", "chb01_40", "chb01_41",
+                    "chb01_42", "chb01_43", "chb01_46"]}
+TRAIN, TEST = SPLITS["chb01"]
+# The temporal chain on each side of the head. The fixed rule reads the first four.
+CHANNELS = ["F7-T7", "T7-P7", "F8-T8", "T8-P8", "FP1-F7", "P7-O1", "FP2-F8", "P8-O2"]
+FS, BLOCK, HIDDEN, WARMUP, NFEAT = 256, 32, 8, 80, 80
+BPS = FS // BLOCK                      # blocks per second
+RELEASE = 24                           # 3 s, as in the rule
+CACHE = os.path.join(ROOT, "build", "ml")
+PATIENT = "chb01"
+
+
+def weights_path(patient):
+    return os.path.join(ROOT, "common", f"ml_weights_{patient}.h")
+
+
+SHIM = """
+#include "../../common/ml.h"
+#include "../../common/features.h"
+#include <string.h>
+int nfeat(void) { return ML_FEATS; }
+static void fill(struct eeg_block *b, const int16_t *x, int i)
+{ memset(b, 0, sizeof *b); b->seq = i; memcpy(b->uv, x + (long)i * EEG_BLOCK * EEG_NCH, sizeof b->uv); }
+void feats(const int16_t *x, int n, float *out)
+{ struct ml_state m; struct eeg_block b; int i; ml_init(&m);
+  for (i = 0; i < n; i++) { fill(&b, x, i); ml_features(&m, &b); memcpy(out + (long)i * ML_FEATS, m.feat, sizeof m.feat); } }
+int ml(const int16_t *x, int n, unsigned char *act, float *score, const char *patient)
+{ struct ml_state m; struct eeg_block b; int i; ml_init(&m); if (!ml_select(&m, patient)) return 0;
+  for (i = 0; i < n; i++) { fill(&b, x, i); act[i] = ml_push(&m, &b); score[i] = m.score; } return 1; }
+void rule(const int16_t *x, int n, int backup, unsigned char *act)
+{ struct det_state d; struct det_config c; struct eeg_block b; int i;
+  if (backup) det_config_backup(&c); else det_config_default(&c); det_init(&d, &c);
+  for (i = 0; i < n; i++) { fill(&b, x, i); act[i] = det_push(&d, &b); } }
+"""
+builds = 0
+
+
+def write_weights(patient, net, thr, persist, note):
+    def arr(v):
+        return "{ " + ", ".join(f"{x:.8e}f" for x in v) + " }"
+    mean, istd, W1, b1, W2, b2 = net
+    with open(weights_path(patient), "w", newline="\n") as f:
+        f.write("/* Generated by tools/train_ml.py. Do not edit. */\n/* " + note + " */\n")
+        f.write(f"#define ML_PERSIST_{patient} {persist}\n")
+        f.write(f"static const struct ml_model ML_MODEL_{patient} = {{\n\"{patient}\", {thr:.4f}f, ML_PERSIST_{patient}, {RELEASE},\n")
+        f.write(arr(mean) + ",\n" + arr(istd) + ",\n{\n" + ",\n".join(arr(r) for r in W1) + "\n},\n")
+        f.write(arr(b1) + ",\n" + arr(W2) + f",\n{b2:.8e}f\n}};\n")
+
+
+def build():
+    global builds
+    builds += 1
+    os.makedirs(CACHE, exist_ok=True)
+    for patient in SPLITS:
+        if not os.path.exists(weights_path(patient)):
+            z = np.zeros(NFEAT)
+            write_weights(patient, (z, z + 1, np.zeros((HIDDEN, NFEAT)), np.zeros(HIDDEN), np.zeros(HIDDEN), 0.0),
+                          0.5, 8, "untrained")
+    src, so = os.path.join(CACHE, "shim.c"), os.path.join(CACHE, f"shim{os.getpid()}_{builds}.so")
+    with open(src, "w") as f:
+        f.write(SHIM)
+    subprocess.run(["gcc", "-O2", "-std=gnu11", "-shared", "-fPIC", "-o", so, src,
+                    os.path.join(ROOT, "common/ml.c"), os.path.join(ROOT, "common/features.c"), "-lm"], check=True)
+    lib = C.CDLL(so)
+    os.remove(so)
+    assert lib.nfeat() == NFEAT
+    return lib
+
+
+def ptr(a, t):
+    return a.ctypes.data_as(C.POINTER(t))
+
+
+def load(lib, name):
+    cache = os.path.join(CACHE, f"{name}_{len(CHANNELS)}ch.npy")
+    raw = os.path.join(ROOT, "data", "raw")
+    if not os.path.exists(cache):
+        data, _ = read_edf(os.path.join(raw, name + ".edf"), CHANNELS, 0, 10 ** 6)
+        x = np.stack([np.asarray(data[c]) for c in CHANNELS], axis=1)
+        np.save(cache, np.clip(np.rint(x), -32768, 32767).astype(np.int16))
+    x = np.load(cache)
+    n = len(x) // BLOCK
+    x = np.ascontiguousarray(x[: n * BLOCK])
+    with open(os.path.join(raw, name[:5] + "-summary.txt"), encoding="utf-8", errors="replace") as f:
+        sz = parse_summary(f.read()).get(name + ".edf", [])
+    F = np.zeros((n, NFEAT), np.float32)
+    lib.feats(ptr(x, C.c_int16), n, ptr(F, C.c_float))
+    t = (np.arange(n) + 1) / BPS                       # time at the end of each block
+    y = np.zeros(n, np.float32)
+    use = np.arange(n) >= WARMUP
+    for s, e in sz:
+        y[(t >= s + 1) & (t <= e)] = 1
+        use &= ~((t > s - 5) & (t < s + 1)) & ~((t > e) & (t < e + 60))   # unclear moments
+    return dict(name=name, x=x, n=n, F=F, y=y, use=use, sz=sz, hours=n / BPS / 3600)
+
+
+def events(act, rec):
+    starts = np.flatnonzero(np.diff(np.concatenate([[0], act.astype(int)])) == 1)
+    ts = (starts + 1) / BPS
+    delays, false = [], len(ts)
+    for s, e in rec["sz"]:
+        hit = ts[(ts >= s) & (ts <= e + 10)]
+        delays.append(float(hit[0] - s) if len(hit) else None)
+        false -= len(hit)
+    return delays, false
+
+
+def post(score, thr, persist):
+    """The same persistence and release logic as ml_push()."""
+    act = np.zeros(len(score), np.uint8)
+    above = below = on = 0
+    hot = (score > thr).tolist()
+    for i in range(WARMUP, len(hot)):
+        if hot[i]:
+            above += 1; below = 0
+        else:
+            below += 1; above = 0
+        if not on and above >= persist:
+            on = 1
+        if on and below >= RELEASE:
+            on = 0
+        act[i] = on
+    return act
+
+
+EARLY = 0.5                            # ML_EARLY in common/ml.h
+GAP_S, QUIET_S, EARLY_GAP_S, EPISODE_MAX = 2.1, 30.0, 10.0, 5
+
+
+def pulses(act, early, rec):
+    """Replays the detector's request logic and the guardian's episode rules
+    at real-time speed. early=None is the one-stage detector. Returns, per
+    seizure, the delay to the first pulse and to the second, and the number of
+    pulses that fell outside every seizure."""
+    last = conf = unconf = -1e9
+    ep, times = 0, []
+    for i in range(WARMUP, len(act)):
+        t = (i + 1) / BPS
+        if t - conf >= QUIET_S:
+            ep = 0
+        if act[i]:
+            if ep < EPISODE_MAX and t - last >= GAP_S:
+                times.append(t); last = conf = t; ep += 1
+        elif early is not None and early[i] and t - unconf >= EARLY_GAP_S and t - last >= GAP_S:
+            times.append(t); last = unconf = t    # one early pulse every 10 s
+    ts = np.array(times)
+    first, second, wasted = [], [], len(ts)
+    for s, e in rec["sz"]:
+        hit = ts[(ts >= s) & (ts <= e + 10)]
+        first.append(float(hit[0] - s) if len(hit) else None)
+        second.append(float(hit[1] - s) if len(hit) > 1 else None)
+        wasted -= len(hit)
+    return first, second, wasted
+
+
+def train(recs, l2, seed, steps=1500):
+    X = np.concatenate([r["F"][r["use"]] for r in recs]).astype(np.float64)
+    y = np.concatenate([r["y"][r["use"]] for r in recs])
+    mean, istd = X.mean(0), 1 / (X.std(0) + 1e-6)
+    X = (X - mean) * istd
+    pos, neg = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
+    rng = np.random.default_rng(seed)
+    P = [rng.normal(0, 0.1, (HIDDEN, X.shape[1])), np.zeros(HIDDEN), rng.normal(0, 0.1, HIDDEN), np.zeros(1)]
+    m, v = [np.zeros_like(p) for p in P], [np.zeros_like(p) for p in P]
+    for step in range(1, steps + 1):
+        i = np.concatenate([rng.choice(pos, 128), rng.choice(neg, 384)])
+        xb, yb = X[i], y[i]
+        h = np.tanh(xb @ P[0].T + P[1])
+        d = (1 / (1 + np.exp(-(h @ P[2] + P[3][0]))) - yb) / len(i)
+        dh = d[:, None] * P[2] * (1 - h * h)
+        G = [dh.T @ xb + l2 * P[0], dh.sum(0), h.T @ d + l2 * P[2], np.array([d.sum()])]
+        for k in range(4):
+            m[k] = 0.9 * m[k] + 0.1 * G[k]
+            v[k] = 0.999 * v[k] + 0.001 * G[k] ** 2
+            P[k] -= 0.005 * (m[k] / (1 - 0.9 ** step)) / (np.sqrt(v[k] / (1 - 0.999 ** step)) + 1e-8)
+    return mean, istd, P[0], P[1], P[2], float(P[3][0])
+
+
+def score(net, F):
+    mean, istd, W1, b1, W2, b2 = net
+    return 1 / (1 + np.exp(-(np.tanh(((F - mean) * istd) @ W1.T + b1) @ W2 + b2)))
+
+
+def report(title, rows):
+    print(title)
+    hits = [d for _, ds, _ in rows for d in ds if d is not None]
+    total, fa, hrs = sum(len(ds) for _, ds, _ in rows), sum(f for _, _, f in rows), sum(r["hours"] for r, _, _ in rows)
+    for r, ds, f in rows:
+        print(f"   {r['name']}: " + "".join("MISSED, " if d is None else f"caught after {d:.1f} s, " for d in ds)
+              + f"{f} false alarm(s)")
+    print(f"   total: {len(hits)}/{total} caught, median delay {np.median(hits) if hits else float('nan'):.1f} s, "
+          f"{fa} false in {hrs:.1f} h = {fa / hrs:.2f} per hour", flush=True)
+
+
+def rule_rows(lib, recs, backup=0):
+    out = []
+    for r in recs:
+        act = np.zeros(r["n"], np.uint8)
+        lib.rule(ptr(r["x"], C.c_int16), r["n"], backup, ptr(act, C.c_ubyte))
+        out.append((r, *events(act, r)))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--final", action="store_true", help="also score the kept-aside recordings")
+    ap.add_argument("--score-only", action="store_true", help="score the weights already in common/ on the kept-aside recordings")
+    ap.add_argument("--patient", default="chb01", choices=sorted(SPLITS))
+    ap.add_argument("--fresh2", action="store_true", help="score on the FRESH2 hours")
+    ap.add_argument("--fresh", action="store_true", help="score on the FRESH hours instead of the kept-aside ones")
+    ap.add_argument("--twostage", action="store_true", help="score the fast-trigger-then-confirm scheme on the kept-aside recordings")
+    ap.add_argument("--tradeoff", action="store_true", help="print alarm delay against false alarms for a grid of settings")
+    ap.add_argument("--model", choices=sorted(SPLITS), help="with --score-only: whose weights to score (default: the patient's own)")
+    a = ap.parse_args()
+    global TRAIN, TEST, PATIENT
+    TRAIN, TEST = SPLITS[a.patient]
+    PATIENT = a.patient
+    if a.fresh:
+        TEST = FRESH[a.patient]
+    if a.fresh2:
+        TEST = FRESH2[a.patient]
+    a.model = a.model or a.patient
+    lib = build()
+    if a.twostage:
+        test = [load(lib, n) for n in TEST]
+        hours = sum(r["hours"] for r in test)
+        print(f"kept-aside recordings of {a.patient}, shipped model: first pulse | second pulse | wasted pulses per hour")
+        rows = {"careful alarm only": [], "fast alarm only": [], "two-stage": []}
+        for r in test:
+            act, sc = np.zeros(r["n"], np.uint8), np.zeros(r["n"], np.float32)
+            assert lib.ml(ptr(r["x"], C.c_int16), r["n"], ptr(act, C.c_ubyte), ptr(sc, C.c_float), a.model.encode())
+            early = sc > EARLY
+            early[:WARMUP] = False
+            rows["careful alarm only"].append(pulses(act, None, r))
+            rows["fast alarm only"].append(pulses(post(sc, EARLY, 1), None, r))
+            rows["two-stage"].append(pulses(act, early, r))
+        fmt = lambda xs: ", ".join("missed" if x is None else f"{x:.1f} s" for x in xs)
+        for name, rr in rows.items():
+            print(f"   {name:19s} {fmt([d for f, _, _ in rr for d in f])} | {fmt([d for _, s2, _ in rr for d in s2])} | "
+                  f"{sum(w for _, _, w in rr) / hours:.1f}")
+        return
+    if a.score_only:
+        test = [load(lib, n) for n in TEST]
+        report("rule, kept-aside recordings", rule_rows(lib, test))
+        rows = []
+        for r in test:
+            act, sc = np.zeros(r["n"], np.uint8), np.zeros(r["n"], np.float32)
+            assert lib.ml(ptr(r["x"], C.c_int16), r["n"], ptr(act, C.c_ubyte), ptr(sc, C.c_float), a.model.encode())
+            rows.append((r, *events(act, r)))
+        report(f"model trained on {a.model}, kept-aside recordings of {a.patient}", rows)
+        return
+    recs = [load(lib, n) for n in TRAIN]
+    if a.tradeoff:
+        # Speed against false alarms. Training rows: each recording scored by a
+        # model that never saw it. Kept-aside rows: one model trained on all of
+        # TRAIN. Picking a setting from the kept-aside rows makes them optimistic.
+        test = [load(lib, n) for n in TEST]
+        loo = [score(train([r for r in recs if r is not recs[k]], 1e-4, 0), recs[k]["F"]) for k in range(len(recs))]
+        held = [score(train(recs, 1e-4, 0), r["F"]) for r in test]
+        print("persist_s thr | train: missed worst_s median_s false/h | kept-aside: missed worst_s median_s false/h")
+        for persist, thr in itertools.product((1, 2, 4, 8, 16), (0.5, 0.8, 0.95, 0.98)):
+            out = []
+            for group, scores in ((recs, loo), (test, held)):
+                ev = [events(post(v, thr, persist), r) for r, v in zip(group, scores)]
+                ds = [d for dd, _ in ev for d in dd]
+                hit = [d for d in ds if d is not None]
+                out.append(f"{len(ds) - len(hit)} {max(hit, default=0):5.1f} {np.median(hit) if hit else 0:5.1f} "
+                           f"{sum(f for _, f in ev) / sum(r['hours'] for r in group):6.2f}")
+            print(f"{persist / BPS:5.3f} {thr:4.2f} | {out[0]} | {out[1]}", flush=True)
+        return
+    report("rule, training recordings", rule_rows(lib, recs))
+    report("backup rule, training recordings", rule_rows(lib, recs, 1))
+
+    best = None
+    for l2 in (1e-4, 1e-3, 1e-2):
+        # two seeds, so the choice does not hang on one lucky start
+        sc = {(s, k): score(train([r for r in recs if r is not recs[k]], l2, s), recs[k]["F"])
+              for s in range(2) for k in range(len(recs))}
+        for thr, persist in itertools.product((0.5, 0.7, 0.8, 0.9, 0.95, 0.98), (8, 12, 16, 24)):
+            rows = [(recs[k], *events(post(v, thr, persist), recs[k])) for (s, k), v in sc.items()]
+            ds = [d for _, dd, _ in rows for d in dd]
+            miss, fa = sum(d is None for d in ds), sum(f for _, _, f in rows)
+            # a miss costs most, then false alarms, then delay
+            cost = 10 * miss + fa + 0.2 * sum(30.0 if d is None else d for d in ds)
+            if best is None or cost < best[0]:
+                best = (cost, l2, thr, persist, rows)
+    _, l2, thr, persist, rows = best
+    print(f"\nchosen by leave-one-out: l2={l2} threshold={thr} persist={persist} blocks")
+    report("model, training recordings, each scored by a model that never saw it (2 seeds)", rows)
+
+    net = train(recs, l2, 0)
+    write_weights(a.patient, net, thr, persist, "Trained on " + ", ".join(TRAIN) + f" (CHB-MIT patient {a.patient}).")
+    print("wrote " + os.path.relpath(weights_path(a.patient), ROOT))
+    if a.final:
+        lib = build()
+        test = [load(lib, n) for n in TEST]
+        report("\nFINAL rule, kept-aside recordings", rule_rows(lib, test))
+        rows = []
+        for r in test:                                  # the real C code, as it runs on QNX
+            act, sc = np.zeros(r["n"], np.uint8), np.zeros(r["n"], np.float32)
+            assert lib.ml(ptr(r["x"], C.c_int16), r["n"], ptr(act, C.c_ubyte), ptr(sc, C.c_float), a.model.encode())
+            assert abs(sc[WARMUP:] - score(net, r["F"])[WARMUP:]).max() < 1e-3, "C and Python disagree"
+            rows.append((r, *events(act, r)))
+        report("FINAL model, kept-aside recordings", rows)
+
+
+if __name__ == "__main__":
+    main()

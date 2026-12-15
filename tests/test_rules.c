@@ -2,6 +2,8 @@
  * Build and run with: make test */
 #include "../common/rules.h"
 #include "../common/features.h"
+#include "../common/trust.h"
+#include "../common/seal.h"
 #include "synth.h"
 #include <stdio.h>
 #include <string.h>
@@ -17,7 +19,7 @@ static void test_accept_and_gap(void)
     struct g_limits l; struct g_state s; struct stim_params out; enum tether_reason r;
     g_limits_default(&l); g_state_init(&s);
     CHECK(g_evaluate(&l, &s, &GOOD, 20, 1000, &out, &r) == V_ACCEPT);
-    CHECK(r == R_OK && memcmp(&out, &GOOD, sizeof out) == 0);
+    CHECK(r == R_NONE && memcmp(&out, &GOOD, sizeof out) == 0);
     /* 500 ms later: too soon */
     CHECK(g_evaluate(&l, &s, &GOOD, 20, 1500, &out, &r) == V_REJECT && r == R_MIN_GAP);
     /* exactly at the gap: allowed */
@@ -74,6 +76,105 @@ static void test_episode_and_day(void)
     CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_REJECT && r == R_DAILY_CAP);
     t += 24LL * 3600 * 1000;                              /* next day */
     CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_ACCEPT);
+}
+
+/* The log seal: SHA-256 against the published test vectors, then the chain. */
+static void test_seal(void)
+{
+    char a[SEAL_HEX], b[SEAL_HEX], c[SEAL_HEX];
+    seal_line("", "abc", a);
+    CHECK(strcmp(a, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0);
+    seal_line("", "", a);
+    CHECK(strcmp(a, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") == 0);
+    seal_line("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "", a);   /* two blocks */
+    CHECK(strcmp(a, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1") == 0);
+    seal_line(SEAL_FIRST, "{\"n\":1,\"ev\":\"start\"", a);
+    seal_line(a, "{\"n\":2,\"verdict\":\"ACCEPT\"", b);
+    seal_line(a, "{\"n\":2,\"verdict\":\"REJECT\"", c);
+    CHECK(strcmp(b, c) != 0);                             /* an edit changes the seal */
+    seal_line(SEAL_FIRST, "{\"n\":2,\"verdict\":\"ACCEPT\"", c);
+    CHECK(strcmp(b, c) != 0);                             /* so does a missing line before it */
+}
+
+/* The fast alarm buys one early therapy at a time; the full course needs
+ * the careful alarm. */
+static void test_unconfirmed(void)
+{
+    struct g_limits l; struct g_state s; struct stim_params out; enum tether_reason r;
+    int64_t t = 0; uint32_t i;
+    g_limits_default(&l); g_state_init(&s);
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t, &out, &r) == V_ACCEPT);   /* early pulse */
+    CHECK(s.n_unconfirmed == 1 && s.episode_count == 0 && s.day_count == 1);
+    t += l.min_gap_ms;
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t, &out, &r) == V_REJECT && r == R_UNCONFIRMED);
+    CHECK(s.day_count == 1);
+    /* Confirmation arrives: the whole episode budget is still there. */
+    for (i = 0; i < l.episode_max; i++) {
+        CHECK(g_evaluate_req(&l, &s, &GOOD, 1, 0, t, &out, &r) == V_ACCEPT);
+        t += l.min_gap_ms;
+    }
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 1, 0, t, &out, &r) == V_REJECT && r == R_EPISODE_CAP);
+    /* Early pulses respect the gap after any pulse, and their own longer gap. */
+    g_state_init(&s); t = 0;
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 1, 0, t, &out, &r) == V_ACCEPT);
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t + l.min_gap_ms - 1, &out, &r) == V_REJECT && r == R_MIN_GAP);
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t + l.min_gap_ms, &out, &r) == V_ACCEPT);
+    t += l.min_gap_ms;
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t + l.unconfirmed_gap_ms - 1, &out, &r) == V_REJECT && r == R_UNCONFIRMED);
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t + l.unconfirmed_gap_ms, &out, &r) == V_ACCEPT);
+    /* A stream of early pulses never keeps a finished episode from ending. */
+    g_state_init(&s); t = 0;
+    for (i = 0; i < l.episode_max; i++) {
+        CHECK(g_evaluate_req(&l, &s, &GOOD, 1, 0, t, &out, &r) != V_REJECT);
+        t += l.min_gap_ms;
+    }
+    for (i = 0; i < 3; i++) {
+        t += l.unconfirmed_gap_ms;
+        CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, t, &out, &r) == V_ACCEPT);
+    }
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 1, 0, t + l.min_gap_ms, &out, &r) == V_ACCEPT);
+    /* Early pulses count against the day and are held to the same strength limits. */
+    g_state_init(&s); s.day_start_ms = 0; s.day_count = l.day_max;
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, 1000, &out, &r) == V_REJECT && r == R_DAILY_CAP);
+    g_state_init(&s);
+    { struct stim_params p = GOOD; p.amp_ua = l.amp_max_ua * 10;
+      CHECK(g_evaluate_req(&l, &s, &p, 0, 0, 0, &out, &r) == V_CLIP && g_params_safe(&l, &out)); }
+    /* On a low battery the early pulse is still allowed. */
+    g_state_init(&s); g_battery_set(&l, &s, 5);
+    CHECK(g_evaluate_req(&l, &s, &GOOD, 0, 0, 0, &out, &r) == V_ACCEPT);
+}
+
+/* A low battery trims follow-up therapies and never the first one. */
+static void test_battery(void)
+{
+    struct g_limits l; struct g_state s; struct stim_params out; enum tether_reason r;
+    int64_t t = 0; uint32_t i, pct, before;
+    g_limits_default(&l); g_state_init(&s);
+    CHECK(g_battery_permille(&l, &s) == 1000 && !g_battery_low(&l, &s));
+    CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_ACCEPT);
+    CHECK(g_battery_permille(&l, &s) < 1000);             /* a therapy costs charge */
+    before = g_battery_permille(&l, &s);
+    CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_REJECT);
+    CHECK(g_battery_permille(&l, &s) == before);          /* a refusal costs nothing */
+
+    for (pct = 0; pct <= l.batt_low_pct; pct += 5) {      /* even an empty battery */
+        g_state_init(&s); g_battery_set(&l, &s, pct);
+        CHECK(g_battery_low(&l, &s));
+        for (i = 0, t = 0; i < l.episode_max_low; i++, t += l.min_gap_ms)
+            CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_ACCEPT);
+        CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_REJECT && r == R_BATTERY_SAVE);
+        t += l.episode_reset_ms;                          /* the next seizure */
+        CHECK(g_evaluate(&l, &s, &GOOD, 0, t, &out, &r) == V_ACCEPT);
+    }
+    g_limits_default(&l); l.episode_max_low = 0;          /* a bad setting cannot block the first */
+    g_state_init(&s); g_battery_set(&l, &s, 0);
+    CHECK(g_evaluate(&l, &s, &GOOD, 0, 0, &out, &r) == V_ACCEPT);
+    CHECK(g_evaluate(&l, &s, &GOOD, 0, l.min_gap_ms, &out, &r) == V_REJECT && r == R_BATTERY_SAVE);
+
+    g_state_init(&s); g_battery_set(&l, &s, 150);         /* clamps */
+    CHECK(g_battery_permille(&l, &s) == 1000);
+    g_battery_set(&l, &s, 21); CHECK(!g_battery_low(&l, &s));
+    g_battery_set(&l, &s, 20); CHECK(g_battery_low(&l, &s));
 }
 
 /* Property test: whatever is asked, whatever the timing, nothing unsafe
@@ -142,12 +243,77 @@ static void test_detector(void)
     CHECK(!false_alarm && first >= 0 && first * 0.125 - on < 5.0);
 }
 
+static void test_trust_rules(void)
+{
+    struct g_trust t; int i;
+    g_trust_init(&t, 88, 8);
+    for (i = 0; i < 87; i++) { g_trust_eeg_block(&t); g_trust_heartbeat(&t); CHECK(!g_trust_ready(&t, 0)); }
+    g_trust_eeg_block(&t); g_trust_heartbeat(&t);
+    CHECK(g_trust_ready(&t, 0));
+    CHECK(!g_trust_ready(&t, 1));          /* no handover in mid-event */
+
+    /* a warmed-up detector that was briefly late only needs a new streak */
+    g_trust_lost(&t);
+    CHECK(!g_trust_ready(&t, 0));
+    for (i = 0; i < 8; i++) { g_trust_eeg_block(&t); g_trust_heartbeat(&t); }
+    CHECK(g_trust_ready(&t, 0));
+
+    /* a restarted one starts over, and cannot rush by flooding heartbeats */
+    g_trust_new_detector(&t);
+    for (i = 0; i < 100000; i++) g_trust_heartbeat(&t);
+    CHECK(!g_trust_ready(&t, 0));
+    /* nor is it ready if EEG flowed but it did not keep up */
+    g_trust_new_detector(&t);
+    for (i = 0; i < 200; i++) g_trust_eeg_block(&t);
+    for (i = 0; i < 20; i++) g_trust_heartbeat(&t);
+    CHECK(!g_trust_ready(&t, 0));
+}
+
+/* The gap found in the first QNX run: the detector crashes, and a seizure
+ * starts while its replacement is still warming up. Whatever the delay
+ * between crash and onset, whoever is in charge must treat the seizure. */
+static void test_restart_before_seizure(void)
+{
+    const double on = 120.0, off = 150.0;
+    double delay, worst = 0;
+    for (delay = 0.0; delay <= 16.0; delay += 0.5) {
+        struct det_config dc, bc; struct det_state det, bak; struct g_trust t;
+        uint32_t seq; double treated = -1;
+        uint32_t crash = (uint32_t)((on - delay) * EEG_FS / EEG_BLOCK);
+        int trusted = 0;
+        det_config_default(&dc); det_config_backup(&bc);
+        det_init(&det, &dc); det_init(&bak, &bc);
+        g_trust_init(&t, dc.warmup + dc.persist, 8);
+        srand(3);
+        for (seq = 0; seq < (uint32_t)(off * 8) && treated < 0; seq++) {
+            struct eeg_block b; int da, ba;
+            synth_block(&b, seq, on, off);
+            if (seq == crash) { det_init(&det, &dc); g_trust_new_detector(&t); trusted = 0; }
+            ba = det_push(&bak, &b);
+            g_trust_eeg_block(&t);
+            g_trust_heartbeat(&t);
+            if (!trusted) trusted = g_trust_ready(&t, ba);
+            da = det_push(&det, &b);
+            if ((trusted ? da : ba) && seq * 0.125 >= on) treated = seq * 0.125 - on;
+        }
+        CHECK(treated >= 0 && treated < 5.0);
+        if (treated < 0) treated = off - on;       /* never treated */
+        if (treated > worst) worst = treated;
+    }
+    printf("  restart 0-16 s before a seizure: worst time to treatment %.2f s\n", worst);
+}
+
 int main(void)
 {
+    test_trust_rules();
+    test_restart_before_seizure();
     test_accept_and_gap();
     test_clip();
     test_bad_and_stale();
     test_episode_and_day();
+    test_battery();
+    test_unconfirmed();
+    test_seal();
     test_fuzz();
     test_detector();
     printf("%d checks, %d failures\n", checks, failures);

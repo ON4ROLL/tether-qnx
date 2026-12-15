@@ -1,7 +1,7 @@
 /* supervisor: starts the four Tether processes in order, restarts any that
  * die, and kills a hung detector when the guardian asks it to.
  *
- * usage: supervisor [-x speed] [-b bindir] recording.teeg
+ * usage: supervisor [-x speed] [-s start_seconds] [-b bindir] recording.teeg
  *
  * The detector is started as an unprivileged user. Everything else starts
  * as root; the guardian drops its own privileges once it has registered.
@@ -30,7 +30,7 @@ enum { C_EEG, C_STIM, C_GUARDIAN, C_DETECTOR };
 struct child {
     const char *name;
     uid_t uid;                  /* 0 = stay root */
-    char *argv[6];
+    char *argv[8];
     pid_t pid;
     int restarts;
     int64_t started_ms;
@@ -101,16 +101,17 @@ int main(int argc, char **argv)
     struct sigevent ev;
     struct itimerspec its;
     timer_t timer;
-    static char speed[16] = "1";
+    static char speed[16] = "1", start[16] = "0";
     int opt, coid, i;
 
-    while ((opt = getopt(argc, argv, "x:b:")) != -1) {
+    while ((opt = getopt(argc, argv, "x:s:b:")) != -1) {
         if (opt == 'x') snprintf(speed, sizeof speed, "%s", optarg);
+        else if (opt == 's') snprintf(start, sizeof start, "%s", optarg);
         else if (opt == 'b') snprintf(bindir, sizeof bindir, "%s", optarg);
         else return 2;
     }
     if (optind >= argc) {
-        fprintf(stderr, "usage: supervisor [-x speed] [-b bindir] recording.teeg\n");
+        fprintf(stderr, "usage: supervisor [-x speed] [-s start_seconds] [-b bindir] recording.teeg\n");
         return 2;
     }
     if (getuid() != 0) {
@@ -119,7 +120,7 @@ int main(int argc, char **argv)
     }
     telem_init("supervisor");
 
-    kids[C_EEG] = (struct child){ "eeg", 0, { "eeg", "-x", speed, argv[optind], NULL }, -1, 0, 0 };
+    kids[C_EEG] = (struct child){ "eeg", 0, { "eeg", "-x", speed, "-s", start, argv[optind], NULL }, -1, 0, 0 };
     kids[C_STIM] = (struct child){ "stim", 0, { "stim", NULL }, -1, 0, 0 };
     kids[C_GUARDIAN] = (struct child){ "guardian", 0, { "guardian", NULL }, -1, 0, 0 };
     kids[C_DETECTOR] = (struct child){ "detector", TETHER_UID_DETECTOR, { "detector", NULL }, -1, 0, 0 };

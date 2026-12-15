@@ -2,8 +2,9 @@
  * replays a recording in real time. A timer pulse fires every 125 ms; each
  * pulse releases one block of 32 samples to every client blocked in read().
  *
- * usage: eeg [-x speed] [-1] recording.teeg
+ * usage: eeg [-x speed] [-s seconds] [-1] recording.teeg
  *   -x speed  replay faster than real time (for the fault campaign)
+ *   -s secs   start this far into the recording (and loop back to there)
  *   -1        stop at the end of the recording (default: loop)
  */
 #include <errno.h>
@@ -27,6 +28,7 @@ static struct teeg_header hdr;
 static int16_t *samples;            /* nsamples * nch, interleaved */
 static uint32_t pos;                /* next sample index           */
 static uint32_t seq;
+static uint32_t start_pos;          /* first sample to play        */
 static int loop_forever = 1;
 static rcvid_t waiters[MAX_WAITERS];
 static int nwaiters;
@@ -94,7 +96,7 @@ static int tick(message_context_t *ctp, int code, unsigned flags, void *handle)
             for (i = 0; i < nwaiters; i++) MsgReply(waiters[i], 0, NULL, 0);  /* EOF */
             exit(0);
         }
-        pos = 0;
+        pos = start_pos;
         telem(1, "\"ev\":\"eeg_loop\",\"seq\":%u", seq);
     }
     memset(&b, 0, sizeof b);
@@ -112,7 +114,8 @@ static int tick(message_context_t *ctp, int code, unsigned flags, void *handle)
     /* Dashboard feed: channel 0 of this block. */
     for (i = 0; i < EEG_BLOCK; i++)
         n += snprintf(js + n, sizeof js - (size_t)n, "%s%d", i ? "," : "", b.uv[i][0]);
-    telem(0, "\"ev\":\"eeg\",\"seq\":%u,\"label\":%u,\"uv\":[%s]", b.seq, b.label, js);
+    telem(0, "\"ev\":\"eeg\",\"seq\":%u,\"pos\":%u,\"label\":%u,\"uv\":[%s]",
+          b.seq, b.first_sample, b.label, js);
     return 0;
 }
 
@@ -125,21 +128,27 @@ int main(int argc, char **argv)
     struct itimerspec its;
     struct sched_param sp;
     timer_t timer;
-    double speed = 1.0;
+    double speed = 1.0, start_s = 0;
     int opt, code, coid;
     uint64_t period_ns;
 
-    while ((opt = getopt(argc, argv, "x:1")) != -1) {
+    while ((opt = getopt(argc, argv, "x:s:1")) != -1) {
         if (opt == 'x') speed = atof(optarg);
+        else if (opt == 's') start_s = atof(optarg);
         else if (opt == '1') loop_forever = 0;
         else return 2;
     }
     if (optind >= argc || speed <= 0) {
-        fprintf(stderr, "usage: eeg [-x speed] [-1] recording.teeg\n");
+        fprintf(stderr, "usage: eeg [-x speed] [-s seconds] [-1] recording.teeg\n");
         return 2;
     }
     telem_init("eeg");
     if (load(argv[optind]) != 0) return 1;
+    if (start_s < 0 || start_s * EEG_FS + EEG_BLOCK > hdr.nsamples) {
+        fprintf(stderr, "eeg: start time is outside the recording\n");
+        return 2;
+    }
+    start_pos = pos = (uint32_t)(start_s * EEG_FS) / EEG_BLOCK * EEG_BLOCK;
 
     sp.sched_priority = TETHER_PRIO_TRUSTED;
     pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
